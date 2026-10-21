@@ -13,6 +13,19 @@ namespace Kean.Tools.RgvSimulatorGui
         protected override void OnStartup(StartupEventArgs e)
         {
             base.OnStartup(e);
+            // yzc 字段表加载时校验：越界、重叠、缺行为类要用的字段，任一项不通过就拒绝启动
+            try
+            {
+                Protocol.ProtocolCatalog.Current = Protocol.ProtocolCatalog.Load();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"字段表校验不通过，模拟器不启动：{Environment.NewLine}{Environment.NewLine}{ex.Message}",
+                    "RGV 模拟器", MessageBoxButton.OK, MessageBoxImage.Error);
+                Shutdown(1);
+                return;
+            }
+            Trace.MessageTrace.Enabled = e.Args?.Any(a => string.Equals(a, "--no-trace", StringComparison.OrdinalIgnoreCase)) != true;
             bool autoStart = e.Args?.Any(a => string.Equals(a, "--start", StringComparison.OrdinalIgnoreCase)) == true;
             new MainWindow(autoStart).Show();
         }

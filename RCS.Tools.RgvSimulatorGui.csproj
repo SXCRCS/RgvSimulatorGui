@@ -20,4 +20,15 @@
 	  <Resource Include="Assets\RgvSimulator.ico" />
 	</ItemGroup>
 
+	<ItemGroup>
+	  <!-- 协议字段表等配置，随程序复制到输出目录 config\ 下 -->
+	  <None Update="config\**\*.json" CopyToOutputDirectory="PreserveNewest" />
+	</ItemGroup>
+
+	<ItemGroup>
+	  <!-- 双向对拍测试工程（_Claude辅助 下，重庆 / 合肥各一个）要用 internal 的字段表和设备类 -->
+	  <InternalsVisibleTo Include="SimFieldTests.CQ" />
+	  <InternalsVisibleTo Include="SimFieldTests.HF" />
+	</ItemGroup>
+
 </Project>

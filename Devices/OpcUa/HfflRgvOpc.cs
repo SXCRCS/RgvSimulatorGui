@@ -144,6 +144,7 @@ namespace Kean.Tools.RgvSimulatorGui
         public int Writes;
         public string LastWrite = "-";
         public byte[] LastCommandFrame;
+        public Trace.DeviceTracer Tracer;        // 报文追踪：OPC 服务器建节点时挂上
 
         public bool IsBusy => _phase is not Phase.Idle;
 
@@ -561,6 +562,45 @@ namespace Kean.Tools.RgvSimulatorGui
             return f;
         }
 
+        /// <summary>
+        /// 反馈字段（字段名同 shicang-rgv 字段表）：按字段表编码应与 <see cref="BuildFrame"/> 前 84 字节逐字节一致（对拍测试验证）。
+        /// 阶段 2 的 ShicangRgv 行为类由此改成按字段表填反馈。
+        /// </summary>
+        public Protocol.Fields FeedbackFields() => new()
+        {
+            ["HeartBeat"] = (long)Heart,
+            ["CommandID"] = (long)CommandId,
+            ["instruction"] = (long)CommandType,
+            ["CommandState"] = (long)CommandState,
+            ["BufCommandID"] = (long)BufCommandId,
+            ["BufCommandState"] = (long)BufCommandState,
+            ["TaskID"] = (long)TaskId,
+            ["TaskFlag"] = (long)TaskFlag,
+            ["Bay"] = (long)Bay,
+            ["Row"] = (long)Row,
+            ["Tier"] = (long)Tier,
+            ["HighStatus"] = (long)HighStatus,
+            ["BatteryStatus"] = (long)Battery,
+            ["PalletState"] = Pallet,
+            ["ControlMode"] = Auto,
+            ["FaultState"] = Normal,
+            ["EStop"] = EStop,
+            ["MotionStatus"] = Moving,
+            ["LowBattery"] = LowBattery,
+            ["ChargeStatus"] = Charging,
+            ["TowardX"] = TowardX,
+            ["FullBattery"] = FullBattery,
+            ["CallBackStatus"] = CallBack,
+            ["CyclicDischarge"] = CyclicDischarge,
+            ["Speed"] = (double)Speed,
+            ["FaultCode1"] = (long)FaultCode1,
+            ["FaultCode2"] = (long)FaultCode2,
+            ["barcode"] = PalletId,      // 托盘号按原始字节写（命令里带来的 20 字节原样回显）
+            ["Weight"] = (long)Weight,
+            ["TotalMileage"] = (double)Mileage,
+            ["TotalRunTime"] = (double)RunTime
+        };
+
         /// <summary>界面上手工改整帧反馈：按帧里的字节回填各字段（不足 84 字节的部分按 0）。低电量/满电位按电量算，不取帧里的值</summary>
         public void LoadFrame(byte[] bytes)
         {
@@ -704,8 +744,10 @@ namespace Kean.Tools.RgvSimulatorGui
                 foreach (var car in _cars)
                 {
                     // 节点 id 已存在（设备表写重了）就跳过，不能建两个 NodeId 相同的节点
+                    car.Tracer ??= Trace.DeviceTracer.Create(car.DeviceId, Protocol.ProtocolCatalog.Current?.ShicangRgv);
                     if (!_readNodes.ContainsKey(car.ReadNodeId))
                     {
+                        car.Tracer?.Feedback(car.BuildFrame());
                         var readNode = CreateByteNode(car.ReadNodeId, $"车{car.DeviceId} PLC→WCS", car.BuildFrame());
                         folder.AddChild(readNode);
                         _readNodes[car.ReadNodeId] = readNode;
@@ -721,6 +763,7 @@ namespace Kean.Tools.RgvSimulatorGui
                             {
                                 ((BaseVariableState)state).Value = bytes;
                                 state.ClearChangeMasks(context, false);
+                                target.Tracer?.Command(bytes);
                                 CommandReceived?.Invoke(target, bytes);
                             }
                             statusCode = StatusCodes.Good;
@@ -775,6 +818,7 @@ namespace Kean.Tools.RgvSimulatorGui
                 node.Value = frame;
                 node.Timestamp = DateTime.UtcNow;
                 node.ClearChangeMasks(SystemContext, false);
+                car.Tracer?.Feedback(frame);
             }
         }
 

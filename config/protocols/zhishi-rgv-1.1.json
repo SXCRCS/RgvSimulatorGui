@@ -1,0 +1,47 @@
+// 智世 RGV《通讯协议 V1.1》，Modbus TCP。口径：重庆 FourWayVehicleAbstractDriver.BuildRgvCommandRegisters / DecodeInput
+{
+  "name": "zhishi-rgv-1.1",
+  "transport": "modbus",
+  "byteOrder": "big",
+  "wordOrder": "low-first",
+  "command":  { "address": 0,   "count": 17 },
+  "feedback": { "address": 200, "count": 13 },
+  "commandFields": [
+    { "name": "taskType",      "at": 0,  "type": "u16", "note": "1 行驶 2 换位 3 强制行驶 4 查找定位 5 充电 6 复位 7 急停" },
+    { "name": "startQrCode",   "at": 1,  "type": "u16" },
+    { "name": "innerQrCode",   "at": 2,  "type": "u16" },
+    { "name": "endQrCode",     "at": 3,  "type": "u16" },
+    { "name": "wholeDistance", "at": 4,  "type": "u32" },
+    { "name": "interDistance", "at": 6,  "type": "u32" },
+    { "name": "direction",     "at": 8,  "type": "u16", "note": "1 X+ 2 X- 3 Y- 4 Y+" },
+    { "name": "palletPlace",   "at": 9,  "type": "u16", "note": "1 顶升 2 中位 3 换向位" },
+    { "name": "forceDistance", "at": 10, "type": "u32" },
+    { "name": "chargeOn",      "at": 12, "type": "u16", "note": "1 开 2 关" },
+    { "name": "speed",         "at": 14, "type": "u16" },
+    { "name": "update",        "at": 16, "type": "u16", "note": "写 1 触发受理，车受理后清 0" }
+  ],
+  "feedbackFields": [
+    { "name": "work",           "at": 0,  "type": "u16" },
+    { "name": "location",       "at": 1,  "type": "u16" },
+    { "name": "battery",        "at": 2,  "type": "u16", "note": "千分比" },
+    { "name": "temperature",    "at": 3,  "type": "u16" },
+    { "name": "warnType",       "at": 4,  "type": "u16" },
+    { "name": "middle",         "at": 5,  "type": "bit", "bit": 0 },
+    { "name": "lift",           "at": 5,  "type": "bit", "bit": 1 },
+    { "name": "turn",           "at": 5,  "type": "bit", "bit": 2 },
+    { "name": "chargeOn",       "at": 5,  "type": "bit", "bit": 4 },
+    { "name": "chargeOk",       "at": 5,  "type": "bit", "bit": 5, "note": "RCS 只认这一位算在充电" },
+    { "name": "warnCode",       "at": 6,  "type": "u16" },
+    { "name": "obstacleXPlus",  "at": 7,  "type": "bit", "bit": 0 },
+    { "name": "obstacleXMinus", "at": 7,  "type": "bit", "bit": 1 },
+    { "name": "obstacleYPlus",  "at": 7,  "type": "bit", "bit": 2 },
+    { "name": "obstacleYMinus", "at": 7,  "type": "bit", "bit": 3 },
+    { "name": "obstacleFront",  "at": 7,  "type": "bit", "bit": 4 },
+    { "name": "obstacleBack",   "at": 7,  "type": "bit", "bit": 5 },
+    { "name": "pallet",         "at": 7,  "type": "bit", "bit": 6, "note": "顶部托盘检测位" },
+    { "name": "offsetX",        "at": 9,  "type": "i16" },
+    { "name": "offsetY",        "at": 10, "type": "i16" },
+    { "name": "voltage",        "at": 11, "type": "u16" },
+    { "name": "analog",         "at": 12, "type": "u16" }
+  ]
+}

@@ -41,6 +41,7 @@ namespace Kean.Tools.RgvSimulatorGui
         private int _taskGeneration; // 急停（taskType=7）时 +1，让正在执行的任务就地停下
 
         private readonly IPAddress _address; // 监听地址
+        private Trace.ModbusTraceProbe _trace; // 报文追踪（可选）
 
         /// <param name="port">监听端口，0 表示由系统分配</param>
         /// <param name="unitId">站号</param>
@@ -114,6 +115,20 @@ namespace Kean.Tools.RgvSimulatorGui
         /// <summary>收到写请求时发生</summary>
         public event Action<ushort, ushort[]> Written;
 
+        /// <summary>挂上报文追踪：记写入的命令、按 50 ms 采样反馈区；监听期间才采样</summary>
+        internal void AttachTrace(Trace.DeviceTracer tracer)
+        {
+            _trace?.Dispose();
+            _trace = tracer == null ? null : new Trace.ModbusTraceProbe(this, tracer);
+            if (_listener != null)
+            {
+                _trace?.Start();
+            }
+        }
+
+        /// <summary>当前挂着的追踪（换绑端口时交给新从站）</summary>
+        internal Trace.DeviceTracer Tracer => _trace?.Tracer;
+
         public ushort this[int address]
         {
             get { lock (_registers) return _registers[address]; }
@@ -127,6 +142,7 @@ namespace Kean.Tools.RgvSimulatorGui
             _listener = new TcpListener(_address, Port) { ExclusiveAddressUse = true };
             _listener.Start();
             Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
+            _trace?.Start();
             var listener = _listener;
             _ = Task.Run(async () =>
             {
@@ -158,6 +174,7 @@ namespace Kean.Tools.RgvSimulatorGui
         {
             _listener?.Stop();
             _listener = null;
+            _trace?.Stop();
             DropClients();
         }
 

@@ -1,0 +1,23 @@
+// PLC 输送线 10 字节报文，OPC UA，ns=3;s={server}.{tag}。口径：重庆 ConveyorAbstractDriver.EncodeOutput / DecodeInput
+{
+  "name": "plc-conveyor-10b",
+  "transport": "opcua",
+  "byteOrder": "big",
+  "command":  { "node": "{server}.{writeTag}", "length": 10 },
+  "feedback": { "node": "{server}.{readTag}",  "length": 10 },
+  "commandFields": [
+    { "name": "header",      "at": 0, "type": "u8",  "note": "标志位：1 下达 2 应答" },
+    { "name": "type",        "at": 1, "type": "u8",  "note": "指令类型 % 10：1 正转 2 反转 6 送出" },
+    { "name": "number",      "at": 2, "type": "u16", "note": "指令号" },
+    { "name": "destination", "at": 4, "type": "u32", "note": "目标设备" }
+  ],
+  "feedbackFields": [
+    { "name": "flag",        "at": 0, "type": "u8" },
+    { "name": "state",       "at": 1, "type": "u8",  "note": "0 空闲 1 运行 2 完成 30 及以上故障" },
+    { "name": "instruction", "at": 2, "type": "u16" },
+    { "name": "hasCargo",    "at": 4, "type": "bit", "bit": 0, "note": "RCS 读整字节 sensor，按 loadSensor 判有货" },
+    { "name": "allowPick",   "at": 4, "type": "bit", "bit": 1 },
+    { "name": "allowDrop",   "at": 4, "type": "bit", "bit": 3 },
+    { "name": "action",      "at": 6, "type": "u8",  "note": "1 正转 2 反转 0 停" }
+  ]
+}

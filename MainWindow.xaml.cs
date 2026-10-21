@@ -94,6 +94,9 @@ namespace Kean.Tools.RgvSimulatorGui
                     StartCars();
                 }
                 Log($"日志文件：{LogFile}（窗口里只留最近一段，完整的在这个文件里）");
+                Log(Trace.MessageTrace.Enabled
+                    ? $"报文追踪：{Trace.MessageTrace.Folder}\\日期\\设备号.jsonl（字段表 {Protocol.ProtocolCatalog.Current?.Folder}）"
+                    : "报文追踪已关闭（--no-trace）");
                 RefreshStatus();
             };
             Closing += (_, __) =>
@@ -435,6 +438,7 @@ namespace Kean.Tools.RgvSimulatorGui
             var slave = NewSlave(port, unit, address);
             slave[ModbusTcpSlave.LOCATION] = location;
             slave[ModbusTcpSlave.BATTERY] = 900;
+            slave.AttachTrace(Trace.DeviceTracer.Create(device, Protocol.ProtocolCatalog.Current?.ZhishiRgv));
             try
             {
                 slave.Start();
@@ -1178,6 +1182,7 @@ namespace Kean.Tools.RgvSimulatorGui
                 int device = 13001 + i;
                 // 提升机不走四向车的任务模拟（RgvBehavior 会盯着地址 16 的 update），行为全在 HoistBehavior 里
                 var slave = new ModbusTcpSlave(port, unit, address) { RgvBehavior = false };
+                slave.AttachTrace(Trace.DeviceTracer.Create(device, Protocol.ProtocolCatalog.Current?.ZhishiHoist));
                 try
                 {
                     slave.Start();

@@ -1,0 +1,46 @@
+// 智世提升机协议 V2.3，Modbus TCP：WCS 写区 46088 起、反馈区 46138 起；Uint32 低位字在前。口径：重庆 ElevatorModbusDriver
+{
+  "name": "zhishi-hoist-2.3",
+  "transport": "modbus",
+  "byteOrder": "big",
+  "wordOrder": "low-first",
+  "command":  { "address": 46088, "count": 14 },
+  "feedback": { "address": 46138, "count": 22 },
+  "commandFields": [
+    { "name": "lifeCount",  "at": 0,  "type": "u16" },
+    { "name": "lifterCode", "at": 1,  "type": "u16" },
+    { "name": "taskCode",   "at": 2,  "type": "u32" },
+    { "name": "taskType",   "at": 4,  "type": "u16", "note": "2/3 进入 4/5 出 6 输送入 7 输送出" },
+    { "name": "direction",  "at": 5,  "type": "u16" },
+    { "name": "layer",      "at": 6,  "type": "u16" },
+    { "name": "taskUpdate", "at": 7,  "type": "u16" },
+    { "name": "stepType",   "at": 8,  "type": "u16", "note": "1 上料完成 2 下料完成" },
+    { "name": "stepUpdate", "at": 9,  "type": "u16" },
+    { "name": "longLevel",  "at": 10, "type": "u16" },
+    { "name": "sysStop",    "at": 11, "type": "u16" },
+    { "name": "sysRest",    "at": 12, "type": "u16" },
+    { "name": "taskInit",   "at": 13, "type": "u16" }
+  ],
+  "feedbackFields": [
+    { "name": "lifeCount",    "at": 0,  "type": "u16", "trace": false },
+    { "name": "lifterCode",   "at": 1,  "type": "u16" },
+    { "name": "model",        "at": 2,  "type": "u16" },
+    { "name": "warnType",     "at": 3,  "type": "u16" },
+    { "name": "cargo",        "at": 4,  "type": "u16", "note": "1 无托盘 2 有托盘" },
+    { "name": "vehicle",      "at": 5,  "type": "u16", "note": "1 无车 2 有车" },
+    { "name": "taskCode",     "at": 6,  "type": "u32" },
+    { "name": "layerCount",   "at": 8,  "type": "u16" },
+    { "name": "currentLayer", "at": 9,  "type": "u16" },
+    { "name": "platformPos",  "at": 10, "type": "u16" },
+    { "name": "chainRun",     "at": 11, "type": "u16", "note": "1 正转 2 反转 3 静止" },
+    { "name": "ready",        "at": 12, "type": "u16", "note": "1 就绪 2 非就绪" },
+    { "name": "sysStatus",    "at": 13, "type": "u16" },
+    { "name": "updateCode",   "at": 14, "type": "u32" },
+    { "name": "taskType",     "at": 16, "type": "u16" },
+    { "name": "taskStatus",   "at": 17, "type": "u16" },
+    { "name": "stepType",     "at": 18, "type": "u16", "note": "1 上料就绪 2 下料就绪" },
+    { "name": "taskUpdate",   "at": 19, "type": "u16" },
+    { "name": "stepUpdate",   "at": 20, "type": "u16" },
+    { "name": "warnCode",     "at": 21, "type": "u16" }
+  ]
+}

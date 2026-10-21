@@ -38,6 +38,7 @@ namespace Kean.Tools.RgvSimulatorGui
         public string Note;                      // 停在端头等待 / 和提升机交接时的阶段说明（界面状态列显示），null = 无
         public bool Reserved;                    // 被提升机交接预约为接货端：不接别的货、不接 WCS 指令、不允许放货
         public bool InTransfer;                  // 作为起点在和提升机交接（端头停着等提升机、向提升机送货）：不接 WCS 指令、不允许取货
+        public Trace.DeviceTracer Tracer;        // 报文追踪：OPC 服务器建节点时挂上（只有 10 字节报文的输送线）
 
         public string ReadNodeId => $"{Server}.{ReadTag}";
         public string WriteNodeId => $"{Server}.{WriteTag}";
@@ -75,6 +76,22 @@ namespace Kean.Tools.RgvSimulatorGui
                 }
                 return (byte)bits;
             }
+        }
+
+        /// <summary>反馈字段（字段名同 plc-conveyor-10b 字段表）：按字段表编码应与 10 字节的 <see cref="BuildFrame"/> 逐字节一致（对拍测试验证）</summary>
+        public Protocol.Fields FeedbackFields()
+        {
+            byte sensor = Sensor;
+            return new()
+            {
+                ["flag"] = 0L,
+                ["state"] = (long)State,
+                ["instruction"] = (long)Instruction,
+                ["hasCargo"] = (sensor & 1) != 0,
+                ["allowPick"] = (sensor & 2) != 0,
+                ["allowDrop"] = (sensor & 8) != 0,
+                ["action"] = (long)Action
+            };
         }
 
         public byte[] BuildFrame()
@@ -152,6 +169,14 @@ namespace Kean.Tools.RgvSimulatorGui
 
                 // 一个节点 id 只建一个节点：设备表里允许几台设备共用同一个读标签（例如三台安全门读同一个位置），
                 // 也允许读写用同一个标签（扫描器就是这样），这两种情况都不能建成两个 NodeId 相同的节点。
+                foreach (var device in _devices)
+                {
+                    // yzc 只有 10 字节报文的输送线按字段表追踪；扫描器、安全门等报文长度不同，阶段 2 以后按被动设备处理
+                    if (device.Tracer == null && device.FrameLength == 10)
+                    {
+                        device.Tracer = Trace.DeviceTracer.Create(device.DeviceId, Protocol.ProtocolCatalog.Current?.PlcConveyor);
+                    }
+                }
                 var readIds = _devices.Select(d => d.ReadNodeId).Distinct().ToList();
                 var writeIds = _devices.Select(d => d.WriteNodeId).Distinct().ToList();
                 foreach (var nodeId in readIds.Concat(writeIds).Distinct())
@@ -162,7 +187,9 @@ namespace Kean.Tools.RgvSimulatorGui
                     byte[] initial;
                     if (isRead)
                     {
-                        initial = _devices.First(d => d.ReadNodeId == nodeId).BuildFrame();
+                        var owner = _devices.First(d => d.ReadNodeId == nodeId);
+                        initial = owner.BuildFrame();
+                        owner.Tracer?.Feedback(initial);
                     }
                     else
                     {
@@ -182,6 +209,7 @@ namespace Kean.Tools.RgvSimulatorGui
                                 state.ClearChangeMasks(context, false);
                                 foreach (var target in _devicesByWriteNode[nodeId])
                                 {
+                                    target.Tracer?.Command(bytes);
                                     CommandReceived?.Invoke(target, bytes);
                                 }
                             }
@@ -245,6 +273,7 @@ namespace Kean.Tools.RgvSimulatorGui
                 node.Value = frame;
                 node.Timestamp = DateTime.UtcNow;
                 node.ClearChangeMasks(SystemContext, false);
+                device.Tracer?.Feedback(frame);
             }
         }
 

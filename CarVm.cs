@@ -325,6 +325,7 @@ namespace Kean.Tools.RgvSimulatorGui
             {
                 slave[addressIndex] = old[addressIndex];
             }
+            slave.AttachTrace(old.Tracer);   // 报文追踪跟着车走（同一个文件、接着比上一帧）
             try
             {
                 slave.Start();
