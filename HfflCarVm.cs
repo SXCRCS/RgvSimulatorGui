@@ -29,6 +29,9 @@ namespace Kean.Tools.RgvSimulatorGui
 
         public int Device => Car.DeviceId;
 
+        /// <summary>归属项目（界面“项目”列）；手工建的标“（手工）”</summary>
+        public string Project { get; init; } = "";
+
         public string Server => Host.Server;
 
         public bool IsConnected => _subscriberCount > 0;

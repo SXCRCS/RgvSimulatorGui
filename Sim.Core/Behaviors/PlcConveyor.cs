@@ -37,6 +37,7 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
         // ===== 设备表 =====
 
         public int DeviceId;
+        public string Project;                   // 归属项目（追踪文件名用）；null = 手工建的
         public string Server = "S7 connection_20";
         public string ReadTag = "DB2.0,b,10";
         public string WriteTag = "DB1.0,b,10";

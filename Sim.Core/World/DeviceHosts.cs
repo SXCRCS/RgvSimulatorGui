@@ -16,10 +16,12 @@ namespace Kean.Tools.RgvSimulatorGui.World
         private readonly SimClock _clock;
         private readonly Action<TimeSpan> _tick;
 
-        protected DeviceHost(int device, ProtocolTable table, TBehavior behavior, SimClock clock, Action<string> log)
+        protected DeviceHost(int device, ProtocolTable table, TBehavior behavior, SimClock clock, Action<string> log, string project = null)
         {
             Device = device;
             Table = table;
+            Project = project;
+            TraceFile = MessageTrace.FileName(project, table?.Name, device);
             Behavior = behavior;
             Log = log ?? (_ => { });
             _clock = clock;
@@ -28,6 +30,12 @@ namespace Kean.Tools.RgvSimulatorGui.World
         }
 
         public int Device { get; }
+
+        /// <summary>归属项目；null = 界面参数框 / --scenario 手工建的</summary>
+        public string Project { get; }
+
+        /// <summary>报文追踪文件名（{项目}-{协议}-{设备号}）</summary>
+        public string TraceFile { get; }
 
         public ProtocolTable Table { get; }
 
@@ -120,7 +128,7 @@ namespace Kean.Tools.RgvSimulatorGui.World
                 World?.Engine.Enqueue(Device, name, arg);
             }
             // yzc 告警单独成一类事件（ev=warn），其余为 ev=event（arrive / leave / lift / lower …）
-            MessageTrace.Write(Device, name == "warn" ? "warn" : "event", w =>
+            MessageTrace.Write(TraceFile, Device, name == "warn" ? "warn" : "event", w =>
             {
                 if (name == "warn")
                 {
@@ -152,8 +160,8 @@ namespace Kean.Tools.RgvSimulatorGui.World
     {
         private readonly int _triggerRegister = -1;
 
-        public ModbusDeviceHost(int device, ProtocolTable table, TBehavior behavior, ModbusTcpSlave slave, string triggerField, SimClock clock, Action<string> log)
-            : base(device, table, behavior, clock, log)
+        public ModbusDeviceHost(int device, ProtocolTable table, TBehavior behavior, ModbusTcpSlave slave, string triggerField, SimClock clock, Action<string> log, string project = null)
+            : base(device, table, behavior, clock, log, project)
         {
             // yzc triggerField 为 null：扫描型设备（提升机 PLC），不按写入触发，行为类每个扫描周期自己读写区
             if (triggerField != null)
@@ -300,17 +308,17 @@ namespace Kean.Tools.RgvSimulatorGui.World
     {
         private readonly DeviceTracer _tracer;
         private readonly ConcurrentQueue<byte[]> _pending = new();
-        private OpcUaFrameServer _server;
+        private IOpcFramePort _server;
 
-        public OpcDeviceHost(int device, ProtocolTable table, TBehavior behavior, string server, string readTag, string writeTag, SimClock clock, Action<string> log)
-            : base(device, table, behavior, clock, log)
+        public OpcDeviceHost(int device, ProtocolTable table, TBehavior behavior, string server, string readTag, string writeTag, SimClock clock, Action<string> log, string project = null)
+            : base(device, table, behavior, clock, log, project)
         {
             Server = server;
             ReadTag = readTag;
             WriteTag = writeTag;
             // 反馈帧长度跟读标签里的字节数走（DB553.0,b,84 → 84），不足字段表的长度按字段表
             FrameLength = Math.Max(table.Feedback.FrameBytes, BytesOf(readTag));
-            _tracer = DeviceTracer.Create(device, table);
+            _tracer = DeviceTracer.Create(device, table, project);
             Endpoint = new OpcFrameEndpoint
             {
                 ReadNodeId = ReadNodeId,
@@ -340,8 +348,8 @@ namespace Kean.Tools.RgvSimulatorGui.World
         /// <summary>最近一次收到的命令帧</summary>
         public byte[] LastCommandFrame { get; private set; }
 
-        /// <summary>服务器起来后挂上：推一次当前反馈，开始推进</summary>
-        public void Attach(OpcUaFrameServer server)
+        /// <summary>服务器起来后挂上（传它的节点管理器）：推一次当前反馈，开始推进</summary>
+        public void Attach(IOpcFramePort server)
         {
             lock (Gate)
             {
@@ -351,12 +359,12 @@ namespace Kean.Tools.RgvSimulatorGui.World
             StartClock();
         }
 
-        public int SubscriberCount => _server?.NodeManager?.SubscriberCount(ReadNodeId) ?? 0;
+        public int SubscriberCount => _server?.SubscriberCount(ReadNodeId) ?? 0;
 
         /// <summary>界面上手工下命令：写到写节点上，并按收到命令处理（和 RCS 写进来的效果一致）</summary>
         public void ManualCommand(byte[] frame)
         {
-            _server?.NodeManager?.PushWrite(WriteNodeId, frame);
+            _server?.PushWrite(WriteNodeId, frame);
             OnWritten(frame);
         }
 
@@ -390,7 +398,7 @@ namespace Kean.Tools.RgvSimulatorGui.World
         protected override void Flush()
         {
             var frame = BuildFrame();
-            if (_server?.NodeManager?.PushRead(ReadNodeId, frame) == true)
+            if (_server?.PushRead(ReadNodeId, frame) == true)
             {
                 _tracer?.Feedback(frame);
             }

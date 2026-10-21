@@ -21,16 +21,26 @@ namespace Kean.Tools.RgvSimulatorGui
     public partial class MainWindow
     {
         private readonly ObservableCollection<HfflCarVm> _hfflCars = new();
-        private readonly List<OpcDeviceHost<ShicangRgv>> _hfflDevices = new();   // 当前 OPC 服务器上的车（运行态）
-        private OpcUaFrameServer _hfflServer;
+        private readonly List<OpcGroup> _opcGroups = new();   // 在跑的 OPC 服务器（世仓车 / 被动设备，每个项目 / 端口一台）
+
+        /// <summary>一台 OPC 服务器（一个端口）和它上面的世仓车、被动设备；阶段 6 起按项目 / 端口可以有多台</summary>
+        private sealed class OpcGroup
+        {
+            public SimProject Project;
+            public string Label;
+            public int Port;
+            public string Endpoint;
+            public int Sessions;
+            public OpcUaFrameServer Server;
+            public readonly List<OpcDeviceHost<ShicangRgv>> Cars = new();
+            public readonly List<PassiveHost> Passives = new();
+        }
 
         /// <summary>四向车 OPC 服务器的身份：应用 URI 不能和车命名空间同名（同名会把它顶到 ns=1），也不和输送线服务器重名</summary>
         private static readonly OpcServerIdentity HfflIdentity = new("RGV 模拟器-四向车 OPC", "urn:kean:sim:hffl:server",
             "RgvSimulatorGuiHfflRgv", "urn:kean:sim:hffl:rgv", "HfflRgv");
 
         private static ProtocolTable ShicangTable => ProtocolCatalog.Current.ShicangRgv;
-        private string _hfflEndpoint = "";
-        private int _hfflSessions;
         private int _hfflStepMs = 1000, _hfflWorkMs = 1500;
         private int _hfflManualId = 60000;                      // 手工命令的序列号（避开 RCS 常用的小号段）
 
@@ -52,7 +62,7 @@ namespace Kean.Tools.RgvSimulatorGui
         /// <summary>一个界面周期：车由 Core 时钟推进，这里只刷新显示、同步心跳开关</summary>
         private void TickHffl()
         {
-            if (_hfflServer == null)
+            if (_opcGroups.Count == 0)
             {
                 return;
             }
@@ -67,31 +77,35 @@ namespace Kean.Tools.RgvSimulatorGui
         private void RefreshHfflStatus()
         {
             HfflStartBtn.IsEnabled = true;
-            HfflStopBtn.IsEnabled = _hfflServer != null;
+            HfflStopBtn.IsEnabled = _opcGroups.Count > 0;
             HfflOpsPanel.IsEnabled = SelectedHfflCar != null;
             HfflEmptyHint.Visibility = _hfflCars.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         }
 
         private void RefreshHfflNavStatus()
         {
-            if (_hfflServer == null)
+            if (_opcGroups.Count == 0)
             {
                 HfflNavStatus.Text = "未启动";
                 return;
             }
-            int sessions = _hfflServer.SessionCount;
-            HfflNavStatus.Text = $"{_hfflCars.Count} 台 · {_hfflCars.Count(c => c.IsConnected)} 已订阅 · 会话 {sessions}";
-            HfflEndpointText.Text = $"运行中 · {_hfflEndpoint} · ns={_hfflServer.NodeManager?.DeviceNamespaceIndex} · 会话 {sessions}";
-            if (sessions != _hfflSessions)
+            HfflNavStatus.Text = $"{_hfflCars.Count} 台 · {_hfflCars.Count(c => c.IsConnected)} 已订阅 · 会话 {_opcGroups.Sum(g => g.Server.SessionCount)}";
+            HfflEndpointText.Text = "运行中 · " + string.Join("；", _opcGroups.Select(g =>
+                $"{g.Label} {g.Endpoint} · ns={g.Server.NodeManager?.DeviceNamespaceIndex} · 会话 {g.Server.SessionCount}"));
+            foreach (var group in _opcGroups)
             {
-                int before = _hfflSessions;
-                _hfflSessions = sessions;
-                Log(sessions switch
+                int sessions = group.Server.SessionCount;
+                if (sessions != group.Sessions)
                 {
-                    0 => $"OPC 四向车：会话已全部断开（原有 {before} 个）",
-                    var s when s > before => $"OPC 四向车：有客户端连上（会话 {s}；RCS 每台车一个会话）",
-                    _ => $"OPC 四向车：有客户端断开，还剩 {sessions} 个会话"
-                });
+                    int before = group.Sessions;
+                    group.Sessions = sessions;
+                    Log(sessions switch
+                    {
+                        0 => $"OPC {group.Endpoint}：会话已全部断开（原有 {before} 个）",
+                        var s when s > before => $"OPC {group.Endpoint}：有客户端连上（会话 {s}；RCS 每台车一个会话）",
+                        _ => $"OPC {group.Endpoint}：有客户端断开，还剩 {sessions} 个会话"
+                    });
+                }
             }
         }
 
@@ -106,7 +120,7 @@ namespace Kean.Tools.RgvSimulatorGui
 
         private async void OnHfflStartClick(object sender, RoutedEventArgs e)
         {
-            if (_hfflServer != null &&
+            if (_opcGroups.Count > 0 &&
                 !await ConfirmAsync("按参数重建", $"当前有 {_hfflCars.Count} 台 OPC 四向车在跑。启动会先全部停掉，再按参数重建，继续？", "重建"))
             {
                 return;
@@ -116,51 +130,86 @@ namespace Kean.Tools.RgvSimulatorGui
 
         private void OnHfflStopClick(object sender, RoutedEventArgs e) => StopHffl();
 
+        /// <summary>界面「启动」：停掉全部 OPC 服务器（世仓车），按参数建车、起一台</summary>
         private async Task StartHfflAsync()
         {
             StopHffl();
-            if (!TryBuildHfflCars(out var cars))
+            // yzc 手工建的世仓车挂到有世仓车的项目（合肥）上用它的地图；--scenario 只加载重庆时没有项目，不挂地图（同阶段 5）
+            var project = ManualProject("ShicangRgv");
+            if (!TryBuildHfflCars(project, out var cars))
             {
                 return;
             }
-            _hfflDevices.AddRange(cars);
-
             int port = Math.Clamp(ParseInt(HfflPortBox.Text, 49321), 1, 65535);
             HfflStartBtn.IsEnabled = false;
-            _hfflServer = await OpcUaFrameServer.StartAsync(HfflIdentity, port, _hfflDevices.Select(h => h.Endpoint), Log);
-            if (_hfflServer == null)
+            if (await StartOpcGroupAsync(project, ProjectLabel(project, true), port, cars, null) != null)
             {
-                StopHffl();
-                return;
+                ApplyHfflDurations(force: true);
             }
-            ApplyHfflDurations(force: true);
-            foreach (var host in _hfflDevices)
+        }
+
+        /// <summary>
+        /// 起一台 OPC 服务器（一个端口），挂上世仓车和被动设备，登记进项目的交互层。失败时把这些宿主释放掉，返回 null
+        /// </summary>
+        private async Task<OpcGroup> StartOpcGroupAsync(SimProject project, string label, int port,
+            IReadOnlyList<OpcDeviceHost<ShicangRgv>> cars, IReadOnlyList<PassiveHost> passives)
+        {
+            passives ??= Array.Empty<PassiveHost>();
+            var endpoints = cars.Select(h => h.Endpoint).Concat(passives.SelectMany(p => p.Endpoints)).ToList();
+            var server = await OpcUaFrameServer.StartAsync(HfflIdentity, port, endpoints, Log);
+            if (server == null)
             {
-                host.Attach(_hfflServer);
-                _hfflCars.Add(new HfflCarVm(host, Log));
+                foreach (var host in cars)
+                {
+                    host.Dispose();
+                }
+                foreach (var passive in passives)
+                {
+                    passive.Dispose();
+                }
+                RefreshStatus();
+                return null;
             }
-            int ns = _hfflServer.NodeManager.DeviceNamespaceIndex;
-            _hfflEndpoint = $"opc.tcp://127.0.0.1:{port}";
-            _hfflSessions = 0;
-            var first = _hfflDevices[0];
-            var last = _hfflDevices[^1];
-            Log($"OPC 四向车已启动：{_hfflEndpoint}，{_hfflDevices.Count} 台（{first.Device}-{last.Device}），命名空间索引 ns={ns}");
-            Log($"RCS 的 appsettings.json 要把 Connections:OpcUa 里 {first.Server} … {last.Server} 都指到 {_hfflEndpoint}（右上角「复制 appsettings」可直接拷）");
-            Log($"RCS 订阅：ns={ns};s={first.ReadNodeId}（{first.FrameLength} 字节）；下发写：ns={ns};s={first.WriteNodeId}（{ShicangTable.Command.FrameBytes} 字节）");
-            Log($"命名空间表：{_hfflServer.NodeManager.DescribeNamespaces()}");
+            var group = new OpcGroup { Project = project, Label = label, Port = port, Endpoint = $"opc.tcp://127.0.0.1:{port}", Server = server };
+            group.Cars.AddRange(cars);
+            group.Passives.AddRange(passives);
+            _opcGroups.Add(group);
+            foreach (var host in cars)
+            {
+                host.World = project?.World;
+                host.Attach(server.NodeManager);
+                project?.World?.Register(host);
+                _hfflCars.Add(new HfflCarVm(host, Log) { Project = label });
+            }
+            AttachPassives(passives, server.NodeManager, project);
+            int ns = server.NodeManager.DeviceNamespaceIndex;
+            if (cars.Count > 0)
+            {
+                var first = cars[0];
+                var last = cars[^1];
+                Log($"OPC 四向车已启动（{label}）：{group.Endpoint}，{cars.Count} 台（{first.Device}-{last.Device}），命名空间索引 ns={ns}");
+                Log($"RCS 的 appsettings.json 要把 Connections:OpcUa 里 {first.Server} … {last.Server} 都指到 {group.Endpoint}（右上角「复制 appsettings」可直接拷）");
+                Log($"RCS 订阅：ns={ns};s={first.ReadNodeId}（{first.FrameLength} 字节）；下发写：ns={ns};s={first.WriteNodeId}（{ShicangTable.Command.FrameBytes} 字节）");
+            }
+            if (passives.Count > 0)
+            {
+                Log($"OPC {group.Endpoint}（{label}）：被动设备 {passives.Count} 组（{string.Join("、", passives.Select(p => p.Name))}）");
+            }
+            Log($"命名空间表：{server.NodeManager.DescribeNamespaces()}");
             if (ns != 3)
             {
                 Log("注意：命名空间索引不是 3，RCS 取节点会报 BadNodeIdUnknown。点「停止」再「启动」一次通常能落到 3");
             }
-            if (_hfflCars.Count > 0)
+            if (_hfflCars.Count > 0 && HfflGrid.SelectedIndex < 0)
             {
                 HfflGrid.SelectedIndex = 0;
             }
             RefreshStatus();
+            return group;
         }
 
-        /// <summary>按界面参数建车；参数不对记日志返回 false</summary>
-        private bool TryBuildHfflCars(out List<OpcDeviceHost<ShicangRgv>> cars)
+        /// <summary>按界面参数建车（project 给地图；没有项目就不挂地图）；参数不对记日志返回 false</summary>
+        private bool TryBuildHfflCars(SimProject project, out List<OpcDeviceHost<ShicangRgv>> cars)
         {
             cars = new List<OpcDeviceHost<ShicangRgv>>();
             int startId = Math.Clamp(ParseInt(HfflStartIdBox.Text, 1001), 1, 65535);
@@ -212,7 +261,7 @@ namespace Kean.Tools.RgvSimulatorGui
             var nodeIds = new HashSet<string>();
             for (int i = 0; i < count; i++)
             {
-                var car = new ShicangRgv(startId + i, Log);
+                var car = new ShicangRgv(startId + i, Log, project?.Map);
                 car.SetPosition(positions[i].Tier, positions[i].Bay, positions[i].Row);
                 var host = new OpcDeviceHost<ShicangRgv>(car.DeviceId, ShicangTable, car, $"{prefix}{firstIndex + i}", readTag, writeTag, SimClock.Shared, Log);
                 if (!nodeIds.Add(host.ReadNodeId) || !nodeIds.Add(host.WriteNodeId))
@@ -233,19 +282,19 @@ namespace Kean.Tools.RgvSimulatorGui
 
         private void StopHffl()
         {
-            bool wasRunning = _hfflServer != null;
-            foreach (var host in _hfflDevices)
+            bool wasRunning = _opcGroups.Count > 0;
+            foreach (var group in _opcGroups)
             {
-                host.Dispose();
+                foreach (var host in group.Cars)
+                {
+                    host.World?.Unregister(host.Device);
+                    host.Dispose();
+                }
+                DetachPassives(group.Passives);
+                try { group.Server.Stop(); } catch { }
             }
-            if (_hfflServer != null)
-            {
-                try { _hfflServer.Stop(); } catch { }
-                _hfflServer = null;
-            }
+            _opcGroups.Clear();
             _hfflCars.Clear();
-            _hfflDevices.Clear();
-            _hfflSessions = 0;
             HfflEndpointText.Text = "车辆状态";
             if (wasRunning)
             {
@@ -260,7 +309,7 @@ namespace Kean.Tools.RgvSimulatorGui
         private void OnHfflSendClick(object sender, RoutedEventArgs e)
         {
             var vm = SelectedHfflCar;
-            if (vm == null || _hfflServer == null)
+            if (vm == null || _opcGroups.Count == 0)
             {
                 Log("先启动 OPC 四向车，并在表里选中一行");
                 return;
@@ -287,7 +336,7 @@ namespace Kean.Tools.RgvSimulatorGui
         /// <summary>选中车面板上的按钮（界面点、控制口注入都走这里）</summary>
         private void HfflAction(HfflCarVm vm, string tag)
         {
-            if (vm == null || _hfflServer == null)
+            if (vm == null || _opcGroups.Count == 0)
             {
                 Log("先启动 OPC 四向车，并在表里选中一行");
                 return;
@@ -416,7 +465,7 @@ namespace Kean.Tools.RgvSimulatorGui
             }
             _hfflStepMs = step;
             _hfflWorkMs = work;
-            foreach (var host in _hfflDevices)
+            foreach (var host in _hfflCars.Select(v => v.Host))
             {
                 host.Update(c =>
                 {
@@ -424,7 +473,7 @@ namespace Kean.Tools.RgvSimulatorGui
                     c.WorkMs = work;
                 });
             }
-            if (_hfflServer != null && !force)
+            if (_opcGroups.Count > 0 && !force)
             {
                 Log($"OPC 四向车时长已生效：{step}ms/格，{work}ms/动作（换向、取放货、充电）");
             }

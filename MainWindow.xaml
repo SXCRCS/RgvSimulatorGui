@@ -232,6 +232,7 @@
                             <Grid>
                                 <DataGrid x:Name="CarGrid" Style="{StaticResource DeviceGrid}">
                                     <DataGrid.Columns>
+                                        <DataGridTextColumn Header="项目" Width="Auto" IsReadOnly="True" Binding="{Binding Project}" ElementStyle="{StaticResource CellRead}"/>
                                         <!-- 车号：有告警时前面挂红色告警图标（不用 RowStyle 整行着色：BasedOn 会锁死在启动时的主题上） -->
                                         <DataGridTemplateColumn Header="车号" Width="Auto">
                                             <DataGridTemplateColumn.CellTemplate>
@@ -531,6 +532,7 @@
                             <Grid>
                                 <DataGrid x:Name="HfflGrid" Style="{StaticResource DeviceGrid}">
                                     <DataGrid.Columns>
+                                        <DataGridTextColumn Header="项目" Width="Auto" IsReadOnly="True" Binding="{Binding Project}" ElementStyle="{StaticResource CellRead}"/>
                                         <DataGridTemplateColumn Header="车号" Width="Auto">
                                             <DataGridTemplateColumn.CellTemplate>
                                                 <DataTemplate>
@@ -828,6 +830,7 @@
                             <Grid>
                                 <DataGrid x:Name="HoistGrid" Style="{StaticResource DeviceGrid}">
                                     <DataGrid.Columns>
+                                        <DataGridTextColumn Header="项目" Width="Auto" IsReadOnly="True" Binding="{Binding Project}" ElementStyle="{StaticResource CellRead}"/>
                                         <DataGridTextColumn Header="设备号" Width="Auto" IsReadOnly="True" Binding="{Binding Device}">
                                             <DataGridTextColumn.ElementStyle>
                                                 <Style TargetType="TextBlock" BasedOn="{StaticResource CellRead}">
@@ -983,6 +986,7 @@
                             <Grid>
                                 <DataGrid x:Name="ConveyorGrid" Style="{StaticResource DeviceGrid}" IsReadOnly="True">
                                     <DataGrid.Columns>
+                                        <DataGridTextColumn Header="项目" Width="Auto" IsReadOnly="True" Binding="{Binding Project}" ElementStyle="{StaticResource CellRead}"/>
                                         <DataGridTextColumn Header="设备号" Width="Auto" Binding="{Binding DeviceId}">
                                             <DataGridTextColumn.ElementStyle>
                                                 <Style TargetType="TextBlock" BasedOn="{StaticResource CellRead}">

@@ -81,5 +81,8 @@ namespace Kean.Tools.RgvSimulatorGui.Interactions
         T Read<T>(Func<IDeviceBehavior, T> read);
 
         void Commit();
+
+        /// <summary>报文追踪文件名（{项目}-{协议}-{设备号}），规则步骤记进这台设备的追踪文件</summary>
+        string TraceFile => Device.ToString();
     }
 }

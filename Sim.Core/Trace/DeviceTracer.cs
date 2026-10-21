@@ -15,18 +15,22 @@ namespace Kean.Tools.RgvSimulatorGui.Trace
         private readonly object _lock = new();
         private Fields _lastFeedback;
 
-        public DeviceTracer(int device, ProtocolTable table)
+        public DeviceTracer(int device, ProtocolTable table, string project = null)
         {
             Device = device;
             Table = table;
+            File = MessageTrace.FileName(project, table?.Name, device);
         }
+
+        /// <summary>追踪文件名（{项目}-{协议}-{设备号}）</summary>
+        public string File { get; }
 
         public int Device { get; }
 
         public ProtocolTable Table { get; }
 
         /// <summary>字段表没加载（单元测试里直接构造设备）时返回 null，不追踪</summary>
-        public static DeviceTracer Create(int device, ProtocolTable table) => table == null ? null : new DeviceTracer(device, table);
+        public static DeviceTracer Create(int device, ProtocolTable table, string project = null) => table == null ? null : new DeviceTracer(device, table, project);
 
         /// <summary>
         /// 整帧命令（OPC 写命令节点）：值为 0 / 空的字段不记（字段表口径：没列出的位置就是 0）
@@ -38,7 +42,7 @@ namespace Kean.Tools.RgvSimulatorGui.Trace
                 return;
             }
             var fields = Table.Command.Decode(frame, raw: true);
-            MessageTrace.Write(Device, "cmd", w =>
+            MessageTrace.Write(File, Device, "cmd", w =>
             {
                 if (frame.Length != Table.Command.FrameBytes)
                 {
@@ -79,7 +83,7 @@ namespace Kean.Tools.RgvSimulatorGui.Trace
             }
             if (layout == null)
             {
-                MessageTrace.Write(Device, "cmd", w =>
+                MessageTrace.Write(File, Device, "cmd", w =>
                 {
                     w.WriteNumber("addr", address);
                     w.WriteString("regs", string.Join(",", values));
@@ -93,7 +97,7 @@ namespace Kean.Tools.RgvSimulatorGui.Trace
                 image[i] = register >= address && register < end ? values[register - address] : read(register);
             }
             var fields = layout.Decode(image, raw: true);
-            MessageTrace.Write(Device, "cmd", w =>
+            MessageTrace.Write(File, Device, "cmd", w =>
             {
                 w.WriteNumber("addr", address);
                 w.WriteNumber("n", values.Length);
@@ -131,7 +135,7 @@ namespace Kean.Tools.RgvSimulatorGui.Trace
                 _lastFeedback = fields;
                 if (last == null)
                 {
-                    MessageTrace.Write(Device, "fb", w =>
+                    MessageTrace.Write(File, Device, "fb", w =>
                     {
                         w.WriteStartObject("f");
                         foreach (var pair in fields)
@@ -151,7 +155,7 @@ namespace Kean.Tools.RgvSimulatorGui.Trace
                 {
                     return;
                 }
-                MessageTrace.Write(Device, "fb", w =>
+                MessageTrace.Write(File, Device, "fb", w =>
                 {
                     w.WriteStartObject("chg");
                     foreach (var field in changed)

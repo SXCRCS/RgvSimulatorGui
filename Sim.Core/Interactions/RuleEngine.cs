@@ -497,7 +497,7 @@ namespace Kean.Tools.RgvSimulatorGui.Interactions
                 if (layer != null && !Expr.Same(Norm(layer), Norm(riderHandle.Read(b => b.Get("layer")))))
                 {
                     Mutate(riderHandle, b => b.Invoke("carry", layer));
-                    MessageTrace.Write(rider, "rule", w =>
+                    MessageTrace.Write(riderHandle.TraceFile, rider, "rule", w =>
                     {
                         w.WriteString("rule", "搭载");
                         w.WriteString("step", "carry");
@@ -587,8 +587,8 @@ namespace Kean.Tools.RgvSimulatorGui.Interactions
             Trace(instance, "alarm", message);
         }
 
-        private static void Trace(Instance instance, string step, string message) =>
-            MessageTrace.Write(instance.Self.Id, "rule", w =>
+        private void Trace(Instance instance, string step, string message) =>
+            MessageTrace.Write(_world.Find(instance.Self.Id)?.TraceFile ?? instance.Self.Id.ToString(), instance.Self.Id, "rule", w =>
             {
                 w.WriteString("rule", instance.Rule.Name);
                 w.WriteNumber("inst", instance.Id);

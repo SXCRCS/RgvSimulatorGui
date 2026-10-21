@@ -8,7 +8,7 @@ using System.Threading.Tasks;
 namespace Kean.Tools.RgvSimulatorGui
 {
     /// <summary>把设备表变成 OPC 节点；命名空间固定落在 ns=3（RCS 里 OPC_NAMESPACE_INDEX 硬编码为 3）</summary>
-    internal sealed class ConveyorNodeManager : CustomNodeManager2
+    internal sealed class ConveyorNodeManager : CustomNodeManager2, IOpcFramePort
     {
         public const string PadNamespace = "urn:kean:sim:pad";            // 占位，保证输送线落到 3
         public const string NamespaceUri = "urn:kean:sim:conveyor";
@@ -17,11 +17,14 @@ namespace Kean.Tools.RgvSimulatorGui
         private readonly Dictionary<string, BaseDataVariableState> _readNodes = new();
         private readonly Dictionary<string, BaseDataVariableState> _writeNodes = new();
         private readonly Dictionary<string, List<PlcConveyor>> _devicesByWriteNode = new();
+        private readonly IReadOnlyList<OpcFrameEndpoint> _extra;
 
-        public ConveyorNodeManager(IServerInternal server, ApplicationConfiguration configuration, List<PlcConveyor> devices)
+        /// <param name="extra">同一台 PLC（同一个端口）上另挂的节点：扫描器、安全门等被动设备（阶段 6），只搬字节</param>
+        public ConveyorNodeManager(IServerInternal server, ApplicationConfiguration configuration, List<PlcConveyor> devices, IReadOnlyList<OpcFrameEndpoint> extra = null)
             : base(server, configuration, NamespaceUri)
         {
             _devices = devices;
+            _extra = extra ?? Array.Empty<OpcFrameEndpoint>();
             var table = server.NamespaceUris;
             var index = table.GetIndex(NamespaceUri);
             ConveyorNamespaceIndex = (ushort)(index >= 0 ? index : NamespaceIndexes[0]);
@@ -72,7 +75,7 @@ namespace Kean.Tools.RgvSimulatorGui
                     // yzc 只有 10 字节报文的输送线按字段表追踪；扫描器、安全门等报文长度不同，阶段 2 以后按被动设备处理
                     if (device.Tracer == null && device.FrameLength == 10)
                     {
-                        device.Tracer = Trace.DeviceTracer.Create(device.DeviceId, Protocol.ProtocolCatalog.Current?.PlcConveyor);
+                        device.Tracer = Trace.DeviceTracer.Create(device.DeviceId, Protocol.ProtocolCatalog.Current?.PlcConveyor, device.Project);
                     }
                 }
                 var readIds = _devices.Select(d => d.ReadNodeId).Distinct().ToList();
@@ -126,6 +129,86 @@ namespace Kean.Tools.RgvSimulatorGui
                         _writeNodes[nodeId] = node;  // 清 DB 区时要把写区也归零
                     }
                 }
+
+                // 另挂的节点（被动设备）：读节点 = PLC 数据块，写节点收到就交给它的设备；节点 id 已被输送线占了就跳过
+                foreach (var endpoint in _extra)
+                {
+                    if (endpoint.ReadNodeId != null && !_readNodes.ContainsKey(endpoint.ReadNodeId) && !_writeNodes.ContainsKey(endpoint.ReadNodeId))
+                    {
+                        var node = CreateByteNode(endpoint.ReadNodeId, endpoint.ReadDescription ?? "PLC→WCS", endpoint.InitialRead ?? Array.Empty<byte>());
+                        folder.AddChild(node);
+                        _readNodes[endpoint.ReadNodeId] = node;
+                    }
+                    if (endpoint.WriteNodeId == null || _writeNodes.ContainsKey(endpoint.WriteNodeId))
+                    {
+                        continue;
+                    }
+                    // yzc 读写同一个标签（扫描器）：写处理挂在读节点上
+                    if (!_readNodes.TryGetValue(endpoint.WriteNodeId, out var writeNode))
+                    {
+                        writeNode = CreateByteNode(endpoint.WriteNodeId, endpoint.WriteDescription ?? "WCS→PLC", new byte[endpoint.WriteLength]);
+                        folder.AddChild(writeNode);
+                    }
+                    _writeNodes[endpoint.WriteNodeId] = writeNode;
+                    var target = endpoint;
+                    writeNode.OnWriteValue = (ISystemContext context, NodeState state, NumericRange indexRange,
+                            QualifiedName dataEncoding, ref object value, ref StatusCode statusCode, ref DateTime timestamp) =>
+                        {
+                            if (value is byte[] bytes)
+                            {
+                                ((BaseVariableState)state).Value = bytes;
+                                state.ClearChangeMasks(context, false);
+                                target.Written?.Invoke((byte[])bytes.Clone());
+                            }
+                            statusCode = StatusCodes.Good;
+                            timestamp = DateTime.UtcNow;
+                            return ServiceResult.Good;
+                        };
+                }
+            }
+        }
+
+        // ===== IOpcFramePort：另挂的节点（被动设备）按节点名读写 =====
+
+        public bool PushRead(string readNodeId, byte[] frame)
+        {
+            lock (Lock)
+            {
+                if (readNodeId == null || !_readNodes.TryGetValue(readNodeId, out var node)
+                    || node.Value is byte[] current && current.AsSpan().SequenceEqual(frame))
+                {
+                    return false;
+                }
+                node.Value = frame;
+                node.Timestamp = DateTime.UtcNow;
+                node.ClearChangeMasks(SystemContext, false);
+                return true;
+            }
+        }
+
+        public void PushWrite(string writeNodeId, byte[] frame)
+        {
+            lock (Lock)
+            {
+                if (writeNodeId == null || !_writeNodes.TryGetValue(writeNodeId, out var node))
+                {
+                    return;
+                }
+                node.Value = frame;
+                node.Timestamp = DateTime.UtcNow;
+                node.ClearChangeMasks(SystemContext, false);
+            }
+        }
+
+        public int SubscriberCount(string readNodeId)
+        {
+            lock (Lock)
+            {
+                if (readNodeId == null || !_readNodes.TryGetValue(readNodeId, out var node) || !MonitoredNodes.TryGetValue(node.NodeId, out var monitored))
+                {
+                    return 0;
+                }
+                return monitored?.DataChangeMonitoredItems?.Count ?? 0;
             }
         }
 
@@ -233,6 +316,9 @@ namespace Kean.Tools.RgvSimulatorGui
         public event System.ComponentModel.PropertyChangedEventHandler PropertyChanged;
 
         public PlcConveyor Device => _device;
+
+        /// <summary>归属项目（界面“项目”列）；手工建的标“（手工）”</summary>
+        public string Project { get; init; } = "";
         public int DeviceId => _device.DeviceId;
         public string Server => _device.Server;
         public string ReadTag => _device.ReadTag;
@@ -404,14 +490,16 @@ namespace Kean.Tools.RgvSimulatorGui
     internal sealed class ConveyorOpcServer : StandardServer
     {
         private readonly List<PlcConveyor> _devices;
+        private readonly IReadOnlyList<OpcFrameEndpoint> _extra;
 
         /// <summary>服务器应用 URI。绝不能等于 <see cref="ConveyorNodeManager.NamespaceUri"/>：
         /// 命名空间表 1 位是给应用 URI 的，同名会把输送线命名空间顶到 ns=1，RCS 按 3 取节点就是 BadNodeIdUnknown。</summary>
         public const string ApplicationUriValue = "urn:kean:sim:server";
 
-        public ConveyorOpcServer(List<PlcConveyor> devices)
+        public ConveyorOpcServer(List<PlcConveyor> devices, IReadOnlyList<OpcFrameEndpoint> extra = null)
         {
             _devices = devices;
+            _extra = extra;
         }
 
         public ConveyorNodeManager NodeManager { get; private set; }
@@ -450,7 +538,7 @@ namespace Kean.Tools.RgvSimulatorGui
             {
                 uris.Append(ConveyorNodeManager.NamespaceUri);
             }
-            NodeManager = new ConveyorNodeManager(server, configuration, _devices);
+            NodeManager = new ConveyorNodeManager(server, configuration, _devices, _extra);
             return new MasterNodeManager(server, configuration, null, NodeManager);
         }
 

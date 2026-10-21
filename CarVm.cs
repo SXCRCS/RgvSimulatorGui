@@ -40,6 +40,9 @@ namespace Kean.Tools.RgvSimulatorGui
 
         public int Device { get; }
 
+        /// <summary>归属项目（界面“项目”列）；手工建的标“（手工）”</summary>
+        public string Project { get; init; } = "";
+
         public ModbusDeviceHost<ZhishiRgv> Host { get; }
 
         public ZhishiRgv Car => Host.Behavior;

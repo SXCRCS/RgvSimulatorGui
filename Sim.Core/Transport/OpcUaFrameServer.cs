@@ -12,11 +12,24 @@ namespace Kean.Tools.RgvSimulatorGui.Transport
     /// <summary>OPC 服务器的身份：应用 URI、证书名、命名空间（每类设备一套，端口分开）</summary>
     internal sealed record OpcServerIdentity(string ApplicationName, string ApplicationUri, string CertificateName, string NamespaceUri, string Folder);
 
+    /// <summary>OPC 服务器上按节点名读写字节串（设备宿主只认这个，不关心是哪种服务器）</summary>
+    internal interface IOpcFramePort
+    {
+        /// <summary>更新读节点；帧没变不推。返回是否真的推了</summary>
+        bool PushRead(string readNodeId, byte[] frame);
+
+        /// <summary>写节点上的值（界面手工下命令时用）</summary>
+        void PushWrite(string writeNodeId, byte[] frame);
+
+        /// <summary>读节点上挂着几个数据订阅</summary>
+        int SubscriberCount(string readNodeId);
+    }
+
     /// <summary>
     /// 一组字节串节点（命名空间固定落在 ns=3，RCS 里 OPC_NAMESPACE_INDEX 硬编码为 3）：只搬帧，不含设备语义。
     /// 每台设备一个读节点（PLC→WCS 反馈）、一个写节点（WCS→PLC 命令）。
     /// </summary>
-    internal sealed class OpcFrameNodeManager : CustomNodeManager2
+    internal sealed class OpcFrameNodeManager : CustomNodeManager2, IOpcFramePort
     {
         public const string PadNamespace = "urn:kean:sim:pad";
 
@@ -67,14 +80,34 @@ namespace Kean.Tools.RgvSimulatorGui.Transport
 
                 foreach (var endpoint in _endpoints)
                 {
-                    // yzc 节点 id 已存在（设备表写重了）就跳过，不能建两个 NodeId 相同的节点
-                    if (!_readNodes.ContainsKey(endpoint.ReadNodeId))
+                    // yzc 节点 id 已存在（设备表写重了）就跳过，不能建两个 NodeId 相同的节点；被动设备可以只有读或只有写
+                    if (endpoint.ReadNodeId != null && !_readNodes.ContainsKey(endpoint.ReadNodeId))
                     {
                         var readNode = CreateByteNode(endpoint.ReadNodeId, endpoint.ReadDescription, endpoint.InitialRead ?? Array.Empty<byte>());
                         folder.AddChild(readNode);
                         _readNodes[endpoint.ReadNodeId] = readNode;
                     }
-                    if (!_writeNodes.ContainsKey(endpoint.WriteNodeId) && !_readNodes.ContainsKey(endpoint.WriteNodeId))
+                    if (endpoint.WriteNodeId != null && !_writeNodes.ContainsKey(endpoint.WriteNodeId)
+                        && _readNodes.TryGetValue(endpoint.WriteNodeId, out var shared) && endpoint.WriteNodeId == endpoint.ReadNodeId)
+                    {
+                        // 读写同一个标签（扫描器）：写处理挂在读节点上
+                        var target = endpoint;
+                        shared.OnWriteValue = (ISystemContext context, NodeState state, NumericRange indexRange,
+                            QualifiedName dataEncoding, ref object value, ref StatusCode statusCode, ref DateTime timestamp) =>
+                        {
+                            if (value is byte[] bytes)
+                            {
+                                ((BaseVariableState)state).Value = bytes;
+                                state.ClearChangeMasks(context, false);
+                                target.Written?.Invoke((byte[])bytes.Clone());
+                            }
+                            statusCode = StatusCodes.Good;
+                            timestamp = DateTime.UtcNow;
+                            return ServiceResult.Good;
+                        };
+                        _writeNodes[endpoint.WriteNodeId] = shared;
+                    }
+                    else if (endpoint.WriteNodeId != null && !_writeNodes.ContainsKey(endpoint.WriteNodeId) && !_readNodes.ContainsKey(endpoint.WriteNodeId))
                     {
                         var target = endpoint;
                         var writeNode = CreateByteNode(endpoint.WriteNodeId, endpoint.WriteDescription, new byte[endpoint.WriteLength]);
@@ -127,7 +160,7 @@ namespace Kean.Tools.RgvSimulatorGui.Transport
         {
             lock (Lock)
             {
-                if (!_readNodes.TryGetValue(readNodeId, out var node))
+                if (readNodeId == null || !_readNodes.TryGetValue(readNodeId, out var node))
                 {
                     return false;
                 }
@@ -147,7 +180,7 @@ namespace Kean.Tools.RgvSimulatorGui.Transport
         {
             lock (Lock)
             {
-                if (!_writeNodes.TryGetValue(writeNodeId, out var node))
+                if (writeNodeId == null || !_writeNodes.TryGetValue(writeNodeId, out var node))
                 {
                     return;
                 }
@@ -162,7 +195,7 @@ namespace Kean.Tools.RgvSimulatorGui.Transport
         {
             lock (Lock)
             {
-                if (!_readNodes.TryGetValue(readNodeId, out var node) || !MonitoredNodes.TryGetValue(node.NodeId, out var monitored))
+                if (readNodeId == null || !_readNodes.TryGetValue(readNodeId, out var node) || !MonitoredNodes.TryGetValue(node.NodeId, out var monitored))
                 {
                     return 0;
                 }

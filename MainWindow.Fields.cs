@@ -114,7 +114,7 @@ namespace Kean.Tools.RgvSimulatorGui
                 var host = car.Host;
                 list.Add(new FieldSource
                 {
-                    Label = $"智世车 {car.Device}",
+                    Label = $"{car.Project} · 智世车 {car.Device}",
                     Table = host.Table,
                     Read = () => ReadModbus(host),
                     Editable = host.Behavior.EditableFields,
@@ -126,7 +126,7 @@ namespace Kean.Tools.RgvSimulatorGui
                 var host = car.Host;
                 list.Add(new FieldSource
                 {
-                    Label = $"世仓车 {car.Device}",
+                    Label = $"{car.Project} · 世仓车 {car.Device}",
                     Table = host.Table,
                     Read = () => host.Read(b => (b.FeedbackFields(), host.LastCommandFrame is { } frame ? host.Table.Command.Decode(frame) : null)),
                     Editable = host.Behavior.EditableFields,
@@ -138,22 +138,21 @@ namespace Kean.Tools.RgvSimulatorGui
                 var host = hoist.Host;
                 list.Add(new FieldSource
                 {
-                    Label = $"提升机 {hoist.Device}",
+                    Label = $"{hoist.Project} · 提升机 {hoist.Device}",
                     Table = host.Table,
                     Read = () => ReadModbus(host),
                     Editable = host.Behavior.EditableFields,
                     Set = (field, value) => SetField(host, host.Behavior, field, value)
                 });
             }
-            var line = _conveyorLine;
-            if (line != null)
+            foreach (var conveyor in _conveyors)
             {
-                foreach (var conveyor in _conveyors)
+                var device = conveyor.Device;
+                if (GroupOf(device)?.Line is { } line)
                 {
-                    var device = conveyor.Device;
                     list.Add(new FieldSource
                     {
-                        Label = $"输送线 {conveyor.DeviceId}",
+                        Label = $"{conveyor.Project} · 输送线 {conveyor.DeviceId}",
                         Table = catalog.PlcConveyor,
                         Read = () => line.Read(() => (device.FeedbackFields(),
                             device.LastWrittenBytes is { Length: > 0 } bytes ? catalog.PlcConveyor.Command.Decode(bytes) : null)),
@@ -167,6 +166,7 @@ namespace Kean.Tools.RgvSimulatorGui
                     });
                 }
             }
+            AddPassiveFieldSources(list);
             return list;
 
             static (Fields, Fields) ReadModbus<T>(ModbusDeviceHost<T> host) where T : IDeviceBehavior
@@ -295,14 +295,15 @@ namespace Kean.Tools.RgvSimulatorGui
             {
                 return;
             }
-            var engine = _world?.Engine;
-            if (engine == null)
+            var engines = Worlds().Select(w => w.Engine).ToList();
+            if (engines.Count == 0)
             {
                 RuleSummaryText.Text = "没有加载 project.json，交互层未启用";
                 return;
             }
-            var instances = engine.Instances;
-            var alarms = engine.RecentAlarms;
+            // 每个项目一个规则引擎（规则不跨项目），这里合起来显示
+            var instances = engines.SelectMany(e => e.Instances).ToList();
+            var alarms = engines.SelectMany(e => e.RecentAlarms).ToList();
             // 内容没变就不换数据源，免得 250 ms 一刷把选中行和滚动位置顶掉
             string key = string.Join("\n", instances.Select(i => $"{i.Id}|{i.Rule}|{i.Device}|{i.Step}|{i.Waiting}")) + "\n#" + string.Join("\n", alarms);
             if (key == _ruleShown)
@@ -310,7 +311,8 @@ namespace Kean.Tools.RgvSimulatorGui
                 return;
             }
             _ruleShown = key;
-            RuleSummaryText.Text = $"已加载 {engine.Rules.Rules.Count} 条规则 · 正在运行 {instances.Count} 个实例 · 最近告警 {alarms.Count} 条";
+            RuleSummaryText.Text = string.Join("；", (ProjectSet.Current?.Projects ?? Array.Empty<SimProject>()).Where(p => p.World != null)
+                .Select(p => $"{p.Name}：{p.World.Engine.Rules.Rules.Count} 条规则 · {p.World.Engine.Instances.Count} 个实例")) + $" · 最近告警 {alarms.Count} 条";
             RuleGrid.ItemsSource = instances;
             RuleEmptyHint.Visibility = instances.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
             RuleAlarmBox.Text = string.Join(Environment.NewLine, alarms);

@@ -30,8 +30,8 @@ namespace Kean.Tools.RgvSimulatorGui.World
             AllowTrailingCommas = true
         };
 
-        /// <summary>界面用的当前项目（App 启动时加载）</summary>
-        public static SimProject Current { get; set; }
+        /// <summary>本项目的交互层（界面按项目建，设备启动时登记进来；规则不跨项目）</summary>
+        public Interactions.SimWorld World { get; set; }
 
         public static string DefaultPath => Path.Combine(AppContext.BaseDirectory, "config", "chongqing", "project.json");
 
@@ -45,6 +45,9 @@ namespace Kean.Tools.RgvSimulatorGui.World
 
         /// <summary>行为类名 → 参数（如 ZhishiRgv → { stepMs, workMs, busyHoldMs }）</summary>
         public Dictionary<string, JsonObject> Params { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>某个行为类的参数；没配返回 null</summary>
+        public JsonObject ParamsOf(string behavior) => Params.TryGetValue(behavior, out var value) ? value : null;
 
         public Dictionary<int, int?> SharedCodes { get; } = new();
         public List<Dock> Docks { get; } = new();
