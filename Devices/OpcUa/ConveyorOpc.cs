@@ -7,120 +7,18 @@ using System.Threading.Tasks;
 
 namespace Kean.Tools.RgvSimulatorGui
 {
-    /// <summary>
-    /// 一台输送线：两个 OPC 节点（读=PLC→WCS、写=WCS→PLC），值都是 10 字节报文。
-    /// 节点名就是 RCS 代码里的写法：ns=3;s={server}.{tag}，例如 ns=3;s=S7 connection_20.DB2.440,b,10。
-    /// </summary>
-    internal sealed class ConveyorDevice
-    {
-        public int DeviceId;
-        public string Server = "S7 connection_20";
-        public string ReadTag = "DB2.0,b,10";
-        public string WriteTag = "DB1.0,b,10";
-
-        // PLC→WCS 报文字段（ConveyorAbstractDriver.DecodeInput 的取法：data[1] 状态、[2..3] 指令号、[4] 开关位、[6] 方向）
-        public byte State;          // 0 空闲 1 运行 2 完成 ≥30 故障
-        public ushort Instruction;  // 最近一次命令的指令号
-        public byte Action;         // 运行方向：1 正转 2 反转 0 停
-        public int Writes;
-        public string LastWrite = "-";
-        /// <summary>WCS 最近写进写区的那帧原文（界面上要看 DB 区实时值）</summary>
-        public byte[] LastWrittenBytes;
-        public int BusyTicks;       // 剩余"运行中"周期数；为 0 且 state=1 表示在等下游空出来
-        public int HoldTicks;       // 完成后保持"完成"的周期数
-
-        // 模拟出来的"货"：它在哪一节设备上，由输送任务带着往下游走
-        public bool HasCargo;                    // 光电有货（反馈 bit0）
-        public int Destination;                  // 最近一次命令的目标设备号；0 = 未指定（直接送到终点）
-        public int Next;                         // 下一节设备号：货往哪一节走；0 = 没有下一节
-        public bool WaitingDownstream;           // 运行到位、下游没空，等它空出来再交货
-        public bool CargoDirty;                  // 界面改了有货位，下一轮推给订阅方
-        public string Note;                      // 停在端头等待 / 和提升机交接时的阶段说明（界面状态列显示），null = 无
-        public bool Reserved;                    // 被提升机交接预约为接货端：不接别的货、不接 WCS 指令、不允许放货
-        public bool InTransfer;                  // 作为起点在和提升机交接（端头停着等提升机、向提升机送货）：不接 WCS 指令、不允许取货
-        public Trace.DeviceTracer Tracer;        // 报文追踪：OPC 服务器建节点时挂上（只有 10 字节报文的输送线）
-
-        public string ReadNodeId => $"{Server}.{ReadTag}";
-        public string WriteNodeId => $"{Server}.{WriteTag}";
-
-        /// <summary>反馈帧长度：跟标签里要的字节数一致（DB2.750,b,10 → 10；扫描器 30；安全门 11），解析不出来就按 10</summary>
-        public int FrameLength => BytesOf(ReadTag);
-
-        /// <summary>标签里要的字节数（DB2.750,b,10 → 10），解析不出来按 10</summary>
-        public static int BytesOf(string tag)
-        {
-            var parts = (tag ?? "").Split(',');
-            return parts.Length > 0 && int.TryParse(parts[^1].Trim(), out var n) && n > 0 ? n : 10;
-        }
-
-        /// <summary>
-        /// 反馈报文的开关位（data[4]），按 RCS 发送段读的位定义：
-        /// bit0 有货（RCS 用 data[4] &amp; loadSensor 判断载货）；bit1 允许取货（有货、没在运行、没被预约，车可以来取）；
-        /// bit3 允许放货（无货、空闲、没被预约，车可以来放）。扫描器、安全门等非 10 字节报文只给 bit0。
-        /// </summary>
-        public byte Sensor
-        {
-            get
-            {
-                int bits = HasCargo ? 1 : 0;
-                if (FrameLength == 10)
-                {
-                    if (HasCargo && State != 1 && State < 30 && !Reserved && !InTransfer && !WaitingDownstream)
-                    {
-                        bits |= 1 << 1;
-                    }
-                    if (!HasCargo && State == 0 && !Reserved && !InTransfer)
-                    {
-                        bits |= 1 << 3;
-                    }
-                }
-                return (byte)bits;
-            }
-        }
-
-        /// <summary>反馈字段（字段名同 plc-conveyor-10b 字段表）：按字段表编码应与 10 字节的 <see cref="BuildFrame"/> 逐字节一致（对拍测试验证）</summary>
-        public Protocol.Fields FeedbackFields()
-        {
-            byte sensor = Sensor;
-            return new()
-            {
-                ["flag"] = 0L,
-                ["state"] = (long)State,
-                ["instruction"] = (long)Instruction,
-                ["hasCargo"] = (sensor & 1) != 0,
-                ["allowPick"] = (sensor & 2) != 0,
-                ["allowDrop"] = (sensor & 8) != 0,
-                ["action"] = (long)Action
-            };
-        }
-
-        public byte[] BuildFrame()
-        {
-            // 长度按标签走：RCS 那边是按 readTag 的长度读的，短了后面的驱动解析会错位
-            var frame = new byte[Math.Max(10, FrameLength)];
-            frame[0] = 0;                       // 标志位
-            frame[1] = State;                   // 设备状态
-            // 指令号按 RCS 的取法写（ConveyorAbstractDriver.DecodeInput：data[3] | data[2] << 8，即 data[2] 是高字节）
-            frame[2] = (byte)(Instruction >> 8);
-            frame[3] = (byte)(Instruction & 0xFF);
-            frame[4] = Sensor;                  // 开关状态（bit0 有货、bit1 允许取货、bit3 允许放货）
-            frame[6] = Action;                  // 运行方向
-            return frame;
-        }
-    }
-
     /// <summary>把设备表变成 OPC 节点；命名空间固定落在 ns=3（RCS 里 OPC_NAMESPACE_INDEX 硬编码为 3）</summary>
     internal sealed class ConveyorNodeManager : CustomNodeManager2
     {
         public const string PadNamespace = "urn:kean:sim:pad";            // 占位，保证输送线落到 3
         public const string NamespaceUri = "urn:kean:sim:conveyor";
 
-        private readonly List<ConveyorDevice> _devices;
+        private readonly List<PlcConveyor> _devices;
         private readonly Dictionary<string, BaseDataVariableState> _readNodes = new();
         private readonly Dictionary<string, BaseDataVariableState> _writeNodes = new();
-        private readonly Dictionary<string, List<ConveyorDevice>> _devicesByWriteNode = new();
+        private readonly Dictionary<string, List<PlcConveyor>> _devicesByWriteNode = new();
 
-        public ConveyorNodeManager(IServerInternal server, ApplicationConfiguration configuration, List<ConveyorDevice> devices)
+        public ConveyorNodeManager(IServerInternal server, ApplicationConfiguration configuration, List<PlcConveyor> devices)
             : base(server, configuration, NamespaceUri)
         {
             _devices = devices;
@@ -193,7 +91,7 @@ namespace Kean.Tools.RgvSimulatorGui
                     }
                     else
                     {
-                        initial = new byte[ConveyorDevice.BytesOf(_devices.First(d => d.WriteNodeId == nodeId).WriteTag)];
+                        initial = new byte[PlcConveyor.BytesOf(_devices.First(d => d.WriteNodeId == nodeId).WriteTag)];
                     }
                     var node = CreateByteNode(nodeId, isRead && isWrite ? "PLC→WCS / WCS→PLC" : isRead ? "PLC→WCS" : "WCS→PLC", initial);
                     if (isWrite)
@@ -256,7 +154,7 @@ namespace Kean.Tools.RgvSimulatorGui
         }
 
         /// <summary>把最新反馈帧推给订阅方（值变了订阅回调才会触发）</summary>
-        public void PushReadValue(ConveyorDevice device)
+        public void PushReadValue(PlcConveyor device)
         {
             lock (Lock)
             {
@@ -278,7 +176,7 @@ namespace Kean.Tools.RgvSimulatorGui
         }
 
         /// <summary>把写区（WCS→PLC）节点清成零：清 DB 区时用，模拟 PLC 侧那段数据被清掉</summary>
-        public void ClearWriteArea(ConveyorDevice device)
+        public void ClearWriteArea(PlcConveyor device)
         {
             lock (Lock)
             {
@@ -286,14 +184,14 @@ namespace Kean.Tools.RgvSimulatorGui
                 {
                     return;
                 }
-                node.Value = new byte[ConveyorDevice.BytesOf(device.WriteTag)];
+                node.Value = new byte[PlcConveyor.BytesOf(device.WriteTag)];
                 node.Timestamp = DateTime.UtcNow;
                 node.ClearChangeMasks(SystemContext, false);
             }
         }
 
         /// <summary>把界面上手工写进写区的字节推到节点上（让订阅写区的人看到同一份数据）</summary>
-        public void PushWriteValue(ConveyorDevice device)
+        public void PushWriteValue(PlcConveyor device)
         {
             lock (Lock)
             {
@@ -309,32 +207,32 @@ namespace Kean.Tools.RgvSimulatorGui
         }
 
         /// <summary>收到 WCS 命令（由服务器转给行为层）</summary>
-        public event Action<ConveyorDevice, byte[]> CommandReceived;
+        public event Action<PlcConveyor, byte[]> CommandReceived;
     }
 
     /// <summary>输送线一行的视图模型（只读回显；改标签要靠重新生成/导入重建）</summary>
     internal sealed class ConveyorVm : System.ComponentModel.INotifyPropertyChanged
     {
-        private readonly ConveyorDevice _device;
+        private readonly PlcConveyor _device;
         private readonly Action<string> _log;
-        private readonly Action<ConveyorDevice> _push;
-        private readonly Action<ConveyorDevice, byte[]> _writeAsCommand;
+        private readonly Action<Action> _update;   // 在输送线锁里改并推帧（没在跑时直接改）
+        private readonly Action<PlcConveyor, byte[]> _writeAsCommand;
         private string _shownReadArea;    // 上次显示过的两列字节，值没变就不通知（否则 250ms 一刷新会把正在输入的内容顶回去）
         private string _shownWriteArea;
         private string _shownNext;
 
-        public ConveyorVm(ConveyorDevice device, Action<string> log = null, Action<ConveyorDevice> push = null,
-            Action<ConveyorDevice, byte[]> writeAsCommand = null)
+        public ConveyorVm(PlcConveyor device, Action<string> log = null, Action<Action> update = null,
+            Action<PlcConveyor, byte[]> writeAsCommand = null)
         {
             _device = device;
             _log = log;
-            _push = push;
+            _update = update ?? (change => change());
             _writeAsCommand = writeAsCommand;
         }
 
         public event System.ComponentModel.PropertyChangedEventHandler PropertyChanged;
 
-        public ConveyorDevice Device => _device;
+        public PlcConveyor Device => _device;
         public int DeviceId => _device.DeviceId;
         public string Server => _device.Server;
         public string ReadTag => _device.ReadTag;
@@ -350,8 +248,7 @@ namespace Kean.Tools.RgvSimulatorGui
                 {
                     return;
                 }
-                _device.HasCargo = value;
-                _device.CargoDirty = true;      // 由 250ms 的 Tick 推给 OPC 订阅方
+                _update(() => _device.HasCargo = value);
                 PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(HasCargo)));
                 PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(CargoText)));
             }
@@ -412,15 +309,7 @@ namespace Kean.Tools.RgvSimulatorGui
                 }
                 var frame = new byte[Math.Max(10, _device.FrameLength)];
                 Array.Copy(bytes, frame, Math.Min(bytes.Length, frame.Length));
-                _device.State = frame[1];
-                _device.Instruction = (ushort)((frame[2] << 8) | frame[3]);
-                _device.HasCargo = (frame[4] & 1) == 1;
-                _device.Action = frame[6];
-                _device.Destination = 0;
-                _device.BusyTicks = 0;
-                _device.HoldTicks = 0;
-                _device.WaitingDownstream = false;
-                _push?.Invoke(_device);
+                _update(() => _device.SetFrame(frame));
                 _log?.Invoke($"输送线{DeviceId} 读区（DB2）手工改成 [{string.Join(",", frame)}]：状态 {_device.State}、指令号 {_device.Instruction}、有货 {(_device.HasCargo ? 1 : 0)}、方向 {_device.Action}");
             }
         }
@@ -514,13 +403,13 @@ namespace Kean.Tools.RgvSimulatorGui
     /// <summary>输送线 OPC UA 服务器（无安全通道 + 匿名，方便本机联调）</summary>
     internal sealed class ConveyorOpcServer : StandardServer
     {
-        private readonly List<ConveyorDevice> _devices;
+        private readonly List<PlcConveyor> _devices;
 
         /// <summary>服务器应用 URI。绝不能等于 <see cref="ConveyorNodeManager.NamespaceUri"/>：
         /// 命名空间表 1 位是给应用 URI 的，同名会把输送线命名空间顶到 ns=1，RCS 按 3 取节点就是 BadNodeIdUnknown。</summary>
         public const string ApplicationUriValue = "urn:kean:sim:server";
 
-        public ConveyorOpcServer(List<ConveyorDevice> devices)
+        public ConveyorOpcServer(List<PlcConveyor> devices)
         {
             _devices = devices;
         }

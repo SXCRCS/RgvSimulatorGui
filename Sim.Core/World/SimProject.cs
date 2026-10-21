@@ -51,7 +51,11 @@ namespace Kean.Tools.RgvSimulatorGui.World
         /// <summary>车号 → 初始码值（project.json 的 start，已换算成码值）</summary>
         public SortedDictionary<int, int> Start { get; } = new();
 
+        /// <summary>规则文件（绝对路径，按加载顺序）</summary>
         public List<string> Rules { get; } = new();
+
+        /// <summary>加载、校验过的交互规则（有错时 Errors 里会有，拒绝启动）</summary>
+        public Interactions.RuleSet RuleSet { get; private set; } = new();
         public List<string> Errors { get; } = new();
         public List<string> Warnings { get; } = new();
         public bool Ok => Errors.Count == 0;
@@ -107,7 +111,9 @@ namespace Kean.Tools.RgvSimulatorGui.World
             }
             if (root["rules"] is JsonArray rules)
             {
-                Rules.AddRange(rules.Select(r => (string)r).Where(r => !string.IsNullOrWhiteSpace(r)));
+                Rules.AddRange(rules.Select(r => (string)r).Where(r => !string.IsNullOrWhiteSpace(r)).Select(r => Resolve(folder, r)));
+                // yzc 规则加载时校验：引用的设备类、状态、事件、操作、函数不存在就拒绝启动
+                RuleSet = Interactions.RuleSet.Load(Rules, Errors);
             }
 
             // 设备清单 + 行为匹配 + 监听端点
@@ -285,7 +291,7 @@ namespace Kean.Tools.RgvSimulatorGui.World
         {
             var simulated = Devices.Where(d => d.Behavior != null).GroupBy(d => d.Behavior).Select(g => $"{g.Key} {g.Count()}");
             return $"项目 {Name}：货位 {Map?.Cells.Count ?? 0} 格（{Map?.Tiers.Count ?? 0} 层），设备 {Devices.Count} 台，"
-                   + $"模拟 {Devices.Count(d => d.Behavior != null)} 台（{string.Join("、", simulated)}）";
+                   + $"模拟 {Devices.Count(d => d.Behavior != null)} 台（{string.Join("、", simulated)}），交互规则 {RuleSet.Rules.Count} 条";
         }
 
         private static string Resolve(string folder, string relative) => Path.GetFullPath(Path.Combine(folder, relative));

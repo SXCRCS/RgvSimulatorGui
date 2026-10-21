@@ -19,6 +19,9 @@ namespace Kean.Tools.RgvSimulatorGui.World
 
         /// <summary>货位编码「层-列-行」；不在图上返回 "?"</summary>
         string CellText(int code, int tier);
+
+        /// <summary>同列同排换到另一层的码值（车随提升机换层用）</summary>
+        bool TryShift(int code, int fromTier, int toTier, out int toCode);
     }
 
     /// <summary>层列排定位的地图（世仓车用）</summary>
@@ -222,5 +225,16 @@ namespace Kean.Tools.RgvSimulatorGui.World
         }
 
         public string CellText(int code, int tier) => TryGetCell(code, tier, out var cell) ? cell.Name : "?";
+
+        public bool TryShift(int code, int fromTier, int toTier, out int toCode)
+        {
+            toCode = code;
+            if (!TryGetCell(code, fromTier, out var from) || !_grid.TryGetValue((toTier, from.Bay, from.Row), out var to))
+            {
+                return false;
+            }
+            toCode = to.Code;
+            return true;
+        }
     }
 }

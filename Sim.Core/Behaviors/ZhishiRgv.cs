@@ -1,3 +1,4 @@
+using Kean.Tools.RgvSimulatorGui.Interactions;
 using Kean.Tools.RgvSimulatorGui.Protocol;
 using Kean.Tools.RgvSimulatorGui.World;
 using System;
@@ -13,7 +14,7 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
     /// 位置分两个：实际位置（<see cref="Location"/> + <see cref="Tier"/>，决定怎么走）和上报位置（反馈里的 location）。
     /// 码值定位下两者的码值总是相同；车随提升机升降时只有实际层变（<c>carry</c>），轿厢共用码按实际层反查货位。
     /// </remarks>
-    internal sealed class ZhishiRgv : IDeviceBehavior
+    internal sealed class ZhishiRgv : IDeviceBehavior, ICargoHolder
     {
         private enum Phase { Idle, Accepting, Busy }
 
@@ -24,6 +25,7 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
         private bool _actionDone;
         private int _taskType, _direction, _palletPlace, _chargeOn, _endQr;
         private readonly Queue<int> _path = new();
+        private Cargo _cargo;                    // 车上的货（顶升有货时为占位货，在输送线口取的是真货）
 
         public ZhishiRgv(int device, ICodeMap map, Action<string> log)
         {
@@ -64,8 +66,11 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
 
         public bool Work { get; set; }
 
-        /// <summary>实际位置的码值（也就是上报的 location）</summary>
+        /// <summary>实际位置的码值（决定怎么走）</summary>
         public int Location { get; private set; }
+
+        /// <summary>上报的 location：平时等于实际码值；随提升机换层时不变（第 7.4 节"搭载"），开出去第一格起跟上实际位置</summary>
+        public int ReportedLocation { get; private set; }
 
         /// <summary>实际层（1 起；不在图上为 0）</summary>
         public int Tier { get; private set; }
@@ -88,6 +93,7 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
         public void SetLocation(int code)
         {
             Location = code;
+            ReportedLocation = code;
             Tier = _map != null && _map.TryLocate(code, Tier, out int tier) ? tier : 0;
         }
 
@@ -197,6 +203,7 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
                                 _actionMs -= step;
                                 int from = Location;
                                 Location = _path.Dequeue();
+                                ReportedLocation = Location;
                                 Raised?.Invoke("leave", from);
                                 Raised?.Invoke("arrive", Location);
                             }
@@ -251,6 +258,8 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
                             if (_palletPlace == 1)
                             {
                                 done = "lift";
+                                // yzc 顶起来有托盘就当车上有一托货（不知道是哪托的占位货）；在输送线口顶的由规则换成口上那托
+                                _cargo = Pallet ? new Cargo { Placeholder = true } : null;
                             }
                             else if (wasLifted)
                             {
@@ -276,7 +285,7 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
         public void Fill(Fields feedback)
         {
             feedback["work"] = Work ? 1L : 0L;
-            feedback["location"] = (long)Location;   // 上报位置
+            feedback["location"] = (long)ReportedLocation;   // 上报位置
             feedback["battery"] = (long)Battery;
             feedback["warnType"] = (long)WarnType;
             feedback["warnCode"] = (long)WarnCode;
@@ -291,12 +300,15 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
         public object Get(string name) => name switch
         {
             "location" => Location,
-            "tier" => Tier,
+            "tier" or "layer" => Tier,
             "cell" => CellText,
             "busy" => IsBusy,
             "work" => Work,
             "pallet" => Pallet,
+            "loaded" => Pallet,
             "lift" => Lift,
+            "fault" => WarnType != 0,
+            "cargo" => _cargo,
             _ => null
         };
 
@@ -305,21 +317,79 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
             switch (operation)
             {
                 case "carry":
-                    // 随提升机升降：只改实际层，上报的码值不变（轿厢共用码）
-                    Tier = Convert.ToInt32(args[0]);
-                    break;
+                    {
+                        // yzc 随提升机升降：实际层跟着变，实际码值换成新层同列同排的码（共用码时不变）；上报的码值不变
+                        int tier = Convert.ToInt32(args[0]);
+                        if (_map != null && _map.TryShift(Location, Tier, tier, out int code))
+                        {
+                            Location = code;
+                        }
+                        Tier = tier;
+                        break;
+                    }
                 case "setLocation":
                     SetLocation(Convert.ToInt32(args[0]));
                     break;
                 case "stop":
+                case "estop":
                     _phase = Phase.Idle;
                     _path.Clear();
                     Work = false;
+                    break;
+                case "setLoaded":
+                    SetLoaded(Expr.Truthy(args[0]));
+                    break;
+                case "set" when (string)args[0] == "loaded":
+                    SetLoaded(Expr.Truthy(args[1]));
                     break;
                 default:
                     throw new ArgumentException($"智世车没有操作 {operation}");
             }
         }
+
+        private void SetLoaded(bool loaded)
+        {
+            Pallet = loaded;
+            if (!loaded)
+            {
+                _cargo = null;
+            }
+            else
+            {
+                _cargo ??= new Cargo { Placeholder = true };
+            }
+        }
+
+        // ===== 交接（车在输送线口取放货）=====
+
+        public int TransferMs => 0;
+
+        public Cargo PeekCargo() => _cargo;
+
+        public bool CanGive(DeviceKind to) => _cargo != null;
+
+        public bool CanTake(DeviceKind from) => _cargo == null || _cargo.Placeholder;
+
+        public void BeginTransfer(bool asSource, Cargo cargo)
+        {
+        }
+
+        public void PauseTransfer(bool asSource, bool paused, Cargo cargo)
+        {
+        }
+
+        public void CancelTransfer(bool asSource)
+        {
+        }
+
+        public Cargo GiveCargo(DeviceKind to)
+        {
+            var cargo = _cargo;
+            _cargo = null;
+            return cargo;
+        }
+
+        public void TakeCargo(Cargo cargo, DeviceKind from, bool afterTransfer) => _cargo = cargo ?? new Cargo();
 
         private void Warn(string message)
         {

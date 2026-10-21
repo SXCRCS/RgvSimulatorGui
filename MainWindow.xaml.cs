@@ -26,8 +26,10 @@ namespace Kean.Tools.RgvSimulatorGui
         private readonly ObservableCollection<CarVm> _cars = new();
         private readonly ObservableCollection<HoistVm> _hoists = new();
         private readonly ObservableCollection<ConveyorVm> _conveyors = new();
-        private readonly List<ConveyorDevice> _conveyorDevices = new();   // 当前 OPC 服务器上的设备（运行态）
-        private List<ConveyorDevice> _importedConveyors;                  // 剪贴板导入的设备表；null = 按参数生成
+        private readonly List<PlcConveyor> _conveyorDevices = new();      // 当前 OPC 服务器上的设备（运行态）
+        private List<PlcConveyor> _importedConveyors;                     // 剪贴板导入的设备表；null = 按参数生成
+        private ConveyorLine _conveyorLine;                               // 输送线宿主（Core 时钟推进）
+        private SimWorld _world;                                          // 交互层：在跑的设备 + 交互规则
         private ConveyorOpcServer _conveyorServer;
         private readonly ICodeMap _map = SimProject.Current?.Map;   // 货位地图（project.json 的 cells.csv）
         private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(250) };
@@ -41,8 +43,6 @@ namespace Kean.Tools.RgvSimulatorGui
         private static readonly string LogFolder = System.IO.Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RgvSimulatorGui", "logs");
         private static readonly string LogFile = System.IO.Path.Combine(LogFolder, $"{DateTime.Now:yyyyMMdd}.log");
-        private readonly ConveyorFlow _flow;            // 输送线运行 → 交货
-        private readonly HoistTransferLink _hoistLink;  // 输送线 PLC ↔ 提升机 PLC 的交接（不经 WCS）
 
         /// <summary>配色方案：Color 为 null 表示跟随 Windows 系统强调色</summary>
         private sealed record AccentScheme(string Key, string Name, Color? Color);
@@ -68,10 +68,13 @@ namespace Kean.Tools.RgvSimulatorGui
         {
             _autoStart = autoStart;
             InitializeComponent();
-            _flow = new ConveyorFlow(FindConveyor, ConveyorRunTicks, Log);
-            _hoistLink = new HoistTransferLink(HoistTransferLink.DefaultDocks, FindConveyor,
-                id => _hoists.FirstOrDefault(h => h.Device == id)?.Behavior, _flow, Log);
-            _flow.Hoists = _hoistLink;
+            // yzc 交互层：车、提升机、输送线启动时登记进来，设备之间的交接按 project.json 的 rules 执行
+            var project = SimProject.Current;
+            if (project != null)
+            {
+                _world = new SimWorld(project.Map, project.Docks, project.RuleSet, Log);
+                SimClock.Shared.Add(_world.Engine.Advance);
+            }
 
             IpBox.ItemsSource = BindableAddresses();
             IpBox.Text = "0.0.0.0";
@@ -129,22 +132,13 @@ namespace Kean.Tools.RgvSimulatorGui
             {
                 car.Refresh();
             }
-            foreach (var hoist in _hoists)
-            {
-                hoist.Behavior.Tick();          // 跳生命计数、处理 WCS 写区、推进平台
-                hoist.Behavior.AckTaskUpdateIfRead();
-            }
-            _hoistLink.Tick();                  // 输送线与提升机交接（在提升机推进之后、输送线交货之前）
+            // 提升机、输送线由 Core 的 50 ms 时钟推进，这里只刷新界面
             foreach (var hoist in _hoists)
             {
                 hoist.Refresh();
             }
             foreach (var conveyor in _conveyors)
             {
-                if (TickConveyor(conveyor.Device))
-                {
-                    _conveyorServer?.NodeManager?.PushReadValue(conveyor.Device);
-                }
                 conveyor.Refresh();
             }
             TickHffl();
@@ -152,18 +146,8 @@ namespace Kean.Tools.RgvSimulatorGui
             RefreshOpsTitle();
         }
 
-        /// <summary>输送线的一个 250ms 周期（逻辑在 ConveyorFlow，含经提升机交接）。返回 true 表示反馈值变了，要推给 OPC 订阅方</summary>
-        private bool TickConveyor(ConveyorDevice device) => _flow.Tick(device);
-
-        private ConveyorDevice FindConveyor(int deviceId) =>
-            _conveyorDevices.FirstOrDefault(d => d.DeviceId == deviceId);
-
-        /// <summary>开始一次"运行"：状态=1，方向按指令类型，运行时间到了由 TickConveyor 交货</summary>
-        private string StartConveyorRun(ConveyorDevice device, int type, int instruction, int destination) =>
-            _flow.Start(device, type, instruction, destination);
-
-        /// <summary>一节输送线的运行耗时（毫秒）折算成周期数，按界面上的参数</summary>
-        private int ConveyorRunTicks() => Math.Max(1, Math.Clamp(ParseInt(ConveyorRunBox.Text, 1500), 250, 60000) / 250);
+        /// <summary>一节输送线的运行耗时（毫秒），按界面上的参数</summary>
+        private int ConveyorRunMs() => Math.Clamp(ParseInt(ConveyorRunBox.Text, 1500), 250, 60000);
 
         /// <summary>任何一类设备还在跑就保持定时器；全停了才停</summary>
         private void UpdateTimer()
@@ -429,6 +413,7 @@ namespace Kean.Tools.RgvSimulatorGui
         {
             foreach (var car in _cars)
             {
+                _world?.Unregister(car.Device);
                 car.Host.Dispose();
                 car.Slave.Dispose();
             }
@@ -460,7 +445,7 @@ namespace Kean.Tools.RgvSimulatorGui
             };
             rgv.SetLocation(location);
             // yzc 智世车：写入覆盖 update 才交给行为类受理
-            var host = new ModbusDeviceHost<ZhishiRgv>(device, table, rgv, slave, "update", SimClock.Shared, Log);
+            var host = new ModbusDeviceHost<ZhishiRgv>(device, table, rgv, slave, "update", SimClock.Shared, Log) { World = _world };
             try
             {
                 host.Start();
@@ -474,6 +459,7 @@ namespace Kean.Tools.RgvSimulatorGui
             }
 
             var car = new CarVm(device, address.ToString(), port, unit, host, Log);
+            _world?.Register(host);
             _cars.Add(car);
             Log($"车{device} 已启动：{address}:{port} 站号 {unit} 码值 {location}（{car.CellCode}）");
             RefreshStatus();
@@ -522,6 +508,7 @@ namespace Kean.Tools.RgvSimulatorGui
             }
             int index = _cars.IndexOf(car);
             _cars.Remove(car);
+            _world?.Unregister(car.Device);
             car.Host.Dispose();
             car.Slave.Dispose();
             Log($"车{car.Device} 已移除，端口 {car.Port} 已释放");
@@ -675,7 +662,7 @@ namespace Kean.Tools.RgvSimulatorGui
         private async Task StartConveyorsAsync()
         {
             StopConveyors();
-            List<ConveyorDevice> template;
+            List<PlcConveyor> template;
             if (_importedConveyors != null)
             {
                 template = _importedConveyors;
@@ -695,13 +682,15 @@ namespace Kean.Tools.RgvSimulatorGui
                 template = BuildConveyors(server, startId, count, offset, db);
             }
             // 每次启动都用新对象：运行态（状态/指令号/写次数）从零开始，导入的设备表本身不被改动
-            _conveyorDevices.AddRange(template.Select(t => new ConveyorDevice
+            int runMs = ConveyorRunMs();
+            _conveyorDevices.AddRange(template.Select(t => new PlcConveyor
             {
                 DeviceId = t.DeviceId,
                 Server = t.Server,
                 ReadTag = t.ReadTag,
                 WriteTag = t.WriteTag,
-                Next = t.Next
+                Next = t.Next,
+                RunMs = runMs
             }));
 
             int port = Math.Clamp(ParseInt(ConveyorPortBox.Text, 49320), 1, 65535);
@@ -726,14 +715,19 @@ namespace Kean.Tools.RgvSimulatorGui
                 }
             }
 
+            // yzc 输送线的运行、交下一节、经提升机换层都由 Core 时钟 + 交互规则推进；OPC 服务器只搬帧
+            var opcServer = _conveyorServer;
+            _conveyorLine = new ConveyorLine(_conveyorDevices, d => opcServer.NodeManager?.PushReadValue(d), SimClock.Shared, _world, Log);
+            var line = _conveyorLine;
             _conveyors.Clear();
             foreach (var device in _conveyorDevices)
             {
                 _conveyors.Add(new ConveyorVm(device, Log,
-                    d => _conveyorServer?.NodeManager?.PushReadValue(d),
+                    change => line.Update(device, change),
                     (d, bytes) => HandleConveyorCommand(d, bytes)));
                 _conveyorServer.NodeManager.PushReadValue(device);
             }
+            _conveyorLine.Start();
             int ns = _conveyorServer.NodeManager.ConveyorNamespaceIndex;
             string endpoint = $"opc.tcp://127.0.0.1:{port}";
             _conveyorEndpoint = endpoint;
@@ -831,7 +825,8 @@ namespace Kean.Tools.RgvSimulatorGui
                 try { _conveyorServer.Stop(); } catch { }
                 _conveyorServer = null;
             }
-            _hoistLink.Reset();                 // 输送线没了，进行中的交接作废，释放提升机
+            _conveyorLine?.Dispose();           // 从交互层注销：进行中的交接作废，规则引擎会释放提升机
+            _conveyorLine = null;
             _conveyors.Clear();
             _conveyorDevices.Clear();
             ConveyorEndpointText.Text = "输送线设备";
@@ -858,16 +853,17 @@ namespace Kean.Tools.RgvSimulatorGui
         }
 
         /// <summary>WCS 往写节点写命令（OPC 服务器线程）：转回界面线程再处理，避免和定时器同时改设备状态</summary>
-        private void OnConveyorCommand(ConveyorDevice device, byte[] frame)
+        private void OnConveyorCommand(PlcConveyor device, byte[] frame)
         {
             var copy = (byte[])frame.Clone();
             Dispatcher.BeginInvoke(new Action(() => HandleConveyorCommand(device, copy)));
         }
 
-        /// <summary>解析 10 字节报文并开始"运行"</summary>
-        private void HandleConveyorCommand(ConveyorDevice device, byte[] frame)
+        /// <summary>解析 10 字节报文并开始"运行"（状态在输送线锁里改，改完推帧）</summary>
+        private void HandleConveyorCommand(PlcConveyor device, byte[] frame)
         {
-            if (!_conveyorDevices.Contains(device))
+            var line = _conveyorLine;
+            if (line == null || !_conveyorDevices.Contains(device))
             {
                 return; // 服务器已停 / 已重启，旧设备的命令丢掉
             }
@@ -889,7 +885,8 @@ namespace Kean.Tools.RgvSimulatorGui
             int type = frame[1];
             int instruction = (frame[2] << 8) | frame[3];   // 指令号大端（data[2] 是高字节），和 RCS 的取法一致
             int destination = (frame[4] << 24) | (frame[5] << 16) | (frame[6] << 8) | frame[7];
-            var rejected = StartConveyorRun(device, type, instruction, destination);
+            string rejected = null;
+            line.Update(device, () => rejected = device.Start(type, instruction, destination));
             if (rejected != null)
             {
                 Log($"[输送线{device.DeviceId}] 收到 WCS 命令：{ConveyorTypeText(type)}、指令号 {instruction}、目标 {destination}，不接收：{rejected}");
@@ -897,7 +894,6 @@ namespace Kean.Tools.RgvSimulatorGui
             }
             Log($"[输送线{device.DeviceId}] 收到 WCS 命令：{ConveyorTypeText(type)}、指令号 {instruction}、目标 " +
                 $"{(destination > 0 ? destination.ToString() : "未指定")}，本机{(device.HasCargo ? "有货 → 运行中" : "没货 → 等货送来")}");
-            _conveyorServer?.NodeManager?.PushReadValue(device);
         }
 
         /// <summary>
@@ -905,23 +901,16 @@ namespace Kean.Tools.RgvSimulatorGui
         /// 反馈区（DB2）的状态、指令号、方向、目标清零，写区（DB1）的命令清零；有货位按光电保持（货还在这节上）。
         /// 不在完成状态时收到的应答（重复应答等）只记日志，不动数据。
         /// </summary>
-        private void HandleConveyorAck(ConveyorDevice device)
+        private void HandleConveyorAck(PlcConveyor device)
         {
-            if (device.State != 2)
+            var instruction = device.Instruction;
+            bool done = false;
+            _conveyorLine.Update(device, () => done = device.Ack());
+            if (!done)
             {
                 Log($"[输送线{device.DeviceId}] 收到 WCS 应答帧（当前不是完成状态，不处理）");
                 return;
             }
-            var instruction = device.Instruction;
-            device.State = 0;
-            device.Instruction = 0;
-            device.Action = 0;
-            device.Destination = 0;
-            device.BusyTicks = 0;
-            device.HoldTicks = 0;
-            device.WaitingDownstream = false;
-            device.Note = null;
-            _conveyorServer?.NodeManager?.PushReadValue(device);
             device.LastWrittenBytes = null;
             device.LastWrite = "-";
             _conveyorServer?.NodeManager?.ClearWriteArea(device);
@@ -951,27 +940,18 @@ namespace Kean.Tools.RgvSimulatorGui
             switch (tag)
             {
                 case "fault":
-                    device.State = 30;
-                    device.BusyTicks = 0;
-                    device.HoldTicks = 0;
-                    device.WaitingDownstream = false;
+                    _conveyorLine.Update(device, device.Fault);
                     Log($"输送线{device.DeviceId} 置故障（状态 30）");
                     break;
                 case "clear":
-                    device.State = 0;
-                    device.Action = 0;
-                    device.BusyTicks = 0;
-                    device.HoldTicks = 0;
-                    device.WaitingDownstream = false;
+                    _conveyorLine.Update(device, device.ClearFault);
                     Log($"输送线{device.DeviceId} 清故障，回到空闲");
                     break;
                 case "load":
-                    device.HasCargo = !device.HasCargo;
-                    device.CargoDirty = true;
+                    _conveyorLine.Update(device, () => device.HasCargo = !device.HasCargo);
                     Log($"输送线{device.DeviceId} 有货 → {(device.HasCargo ? "有" : "无")}");
                     break;
             }
-            _conveyorServer.NodeManager.PushReadValue(device);
             vm.Refresh();
         }
 
@@ -979,21 +959,18 @@ namespace Kean.Tools.RgvSimulatorGui
         /// 清一台设备的 DB 区，两块可以分开清：
         /// DB2（反馈区 PLC→WCS）= 状态/指令号/有货/方向/目标；DB1（写区 WCS→PLC）= WCS 写进来的命令原文与写次数。
         /// </summary>
-        private void ClearConveyorDb(ConveyorDevice device, bool writeArea, bool feedbackArea)
+        private void ClearConveyorDb(PlcConveyor device, bool writeArea, bool feedbackArea)
         {
             if (feedbackArea)
             {
-                device.State = 0;
-                device.Instruction = 0;
-                device.Action = 0;
-                device.HasCargo = false;
-                device.CargoDirty = true;
-                device.Destination = 0;
-                device.BusyTicks = 0;
-                device.HoldTicks = 0;
-                device.WaitingDownstream = false;
-                device.Note = null;
-                _conveyorServer?.NodeManager?.PushReadValue(device);
+                if (_conveyorLine != null)
+                {
+                    _conveyorLine.Update(device, device.ClearFeedback);
+                }
+                else
+                {
+                    device.ClearFeedback();
+                }
             }
             if (writeArea)
             {
@@ -1024,13 +1001,13 @@ namespace Kean.Tools.RgvSimulatorGui
             Log($"输送线{vm.Device.DeviceId}：已清除{(mode == "db1" ? "DB1（写区 WCS→PLC）" : "DB2（反馈区 PLC→WCS）")}");
         }
 
-        private static List<ConveyorDevice> BuildConveyors(string server, int startId, int count, int offset, int db)
+        private static List<PlcConveyor> BuildConveyors(string server, int startId, int count, int offset, int db)
         {
-            var list = new List<ConveyorDevice>();
+            var list = new List<PlcConveyor>();
             for (int i = 0; i < count; i++)
             {
                 int bytes = offset + i * 10;
-                list.Add(new ConveyorDevice
+                list.Add(new PlcConveyor
                 {
                     DeviceId = startId + i,
                     Server = server,
@@ -1057,7 +1034,7 @@ namespace Kean.Tools.RgvSimulatorGui
             string defaultServer = (ConveyorServerBox.Text ?? "").Trim();
             int offset = Math.Max(0, ParseInt(ConveyorOffsetBox.Text, 0));
             int db = Math.Clamp(ParseInt(ConveyorDbBox.Text, 1), 1, 999);
-            var imported = new List<ConveyorDevice>();
+            var imported = new List<PlcConveyor>();
             var nodeIds = new HashSet<string>();
             var deviceIds = new HashSet<int>();
             int index = 0, skipped = 0;
@@ -1087,7 +1064,7 @@ namespace Kean.Tools.RgvSimulatorGui
                 {
                     next = parsedNext;   // 第 5 列可选：下一节设备号
                 }
-                var device = new ConveyorDevice
+                var device = new PlcConveyor
                 {
                     DeviceId = id,
                     Server = parts.Length > 1 && parts[1].Trim().Length > 0 ? parts[1].Trim() : defaultServer,
@@ -1209,25 +1186,27 @@ namespace Kean.Tools.RgvSimulatorGui
             {
                 int port = firstPort + i;
                 int device = 13001 + i;
-                // 提升机的行为全在 HoistBehavior 里（阶段 4 迁成 Core 的行为类），从站只搬寄存器
+                // 提升机行为在 Core（ZhishiHoist，250 ms PLC 扫描），挂在 50 ms 时钟上；从站只搬寄存器
+                var table = Protocol.ProtocolCatalog.Current.ZhishiHoist;
                 var slave = new ModbusTcpSlave(port, unit, address);
-                slave.AttachTrace(Trace.DeviceTracer.Create(device, Protocol.ProtocolCatalog.Current?.ZhishiHoist));
+                slave.AttachTrace(Trace.DeviceTracer.Create(device, table));
+                var behavior = new ZhishiHoist(device, layers, startLayer, Log) { LifeCountEnabled = HoistLifeToggle.IsChecked == true };
+                // yzc 提升机是扫描型：不按写入触发（triggerField = null），每个扫描周期自己读写区
+                var host = new ModbusDeviceHost<ZhishiHoist>(device, table, behavior, slave, null, SimClock.Shared, Log) { World = _world };
                 try
                 {
-                    slave.Start();
+                    host.Start();
                 }
                 catch (Exception ex)
                 {
                     Log($"提升机{device} 绑定 {address}:{port} 失败：{ex.Message}（端口被占用？）");
+                    host.Dispose();
                     slave.Dispose();
                     continue;
                 }
-                var behavior = new HoistBehavior(slave, device, layers, startLayer)
-                {
-                    LifeCountEnabled = HoistLifeToggle.IsChecked == true
-                };
-                _hoists.Add(new HoistVm(device, port, behavior, slave, Log));
-                Log($"提升机{device} 已启动：{address}:{port} 站号 {unit}，{layers} 层、当前 {startLayer} 层（写区 {HoistReg.W_LifeCount}、反馈区 {HoistReg.F_LifeCount}）");
+                _world?.Register(host);
+                _hoists.Add(new HoistVm(device, port, host, Log));
+                Log($"提升机{device} 已启动：{address}:{port} 站号 {unit}，{layers} 层、当前 {startLayer} 层（写区 {table.Command.Address}、反馈区 {table.Feedback.Address}）");
             }
 
             if (_hoists.Count > 0)
@@ -1237,17 +1216,18 @@ namespace Kean.Tools.RgvSimulatorGui
             if (_hoists.Count > 0)
             {
                 // 输送线 PLC 呼叫提升机的对接关系：WCS 给输送线下"起点 → 终点"，两端是同一台提升机的两个对接口时自动交接
-                Log("提升机对接口：" + string.Join("；", _hoistLink.Docks.GroupBy(d => d.Hoist)
-                    .Select(g => $"{g.Key}：" + string.Join("、", g.Select(d => $"{d.Layer}层{d.Side} {d.Conveyor}")))));
+                Log("提升机对接口（project.json 的 docks）：" + string.Join("；", (SimProject.Current?.Docks ?? new List<World.Dock>()).GroupBy(d => d.Hoist)
+                    .Select(g => $"{g.Key}：" + string.Join("、", g.Select(d => $"{d.Tier}层{d.Side} {d.Conveyor}")))));
             }
             RefreshStatus();
         }
 
         private void StopHoists()
         {
-            _hoistLink.Reset();                 // 提升机要停了，进行中的交接作废
             foreach (var hoist in _hoists)
             {
+                _world?.Unregister(hoist.Device);   // 进行中的交接作废
+                hoist.Host.Dispose();
                 hoist.Slave.Dispose();
             }
             if (_hoists.Count > 0)
@@ -1269,15 +1249,15 @@ namespace Kean.Tools.RgvSimulatorGui
             switch ((sender as Button)?.Tag as string)
             {
                 case "reset":
-                    hoist.Slave[HoistReg.W_SysRest] = 1;
+                    hoist.Host.SetCommand("sysRest", 1);
                     Log($"提升机{hoist.Device} 复位（模拟 WCS 写 sysRest=1：清报警并解除暂停）");
                     break;
                 case "pause":
-                    hoist.Slave[HoistReg.W_SysStop] = 1;
+                    hoist.Host.SetCommand("sysStop", 1);
                     Log($"提升机{hoist.Device} 暂停");
                     break;
                 case "resume":
-                    hoist.Slave[HoistReg.W_SysStop] = 2;
+                    hoist.Host.SetCommand("sysStop", 2);
                     Log($"提升机{hoist.Device} 启动信号");
                     break;
             }
@@ -1292,7 +1272,7 @@ namespace Kean.Tools.RgvSimulatorGui
             bool on = HoistLifeToggle.IsChecked == true;
             foreach (var hoist in _hoists)
             {
-                hoist.Behavior.LifeCountEnabled = on;
+                hoist.Host.Update(b => b.LifeCountEnabled = on);
             }
             Log($"提升机生命计数：{(on ? "开" : "关（RCS 会在 lifeTimeout 之后判为离线）")}");
         }

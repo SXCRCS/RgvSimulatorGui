@@ -1,4 +1,5 @@
 using Kean.Tools.RgvSimulatorGui.Behaviors;
+using Kean.Tools.RgvSimulatorGui.Interactions;
 using Kean.Tools.RgvSimulatorGui.Protocol;
 using Kean.Tools.RgvSimulatorGui.Trace;
 using Kean.Tools.RgvSimulatorGui.Transport;
@@ -10,7 +11,7 @@ namespace Kean.Tools.RgvSimulatorGui.World
     /// <summary>
     /// 设备宿主的公共部分：一把锁串起"收到写入、时钟推进、界面手改"三个入口，行为类只在锁里被调用；行为类的事件记进报文追踪。
     /// </summary>
-    internal abstract class DeviceHost<TBehavior> : IDisposable where TBehavior : IDeviceBehavior
+    internal abstract class DeviceHost<TBehavior> : IDisposable, IDeviceHandle where TBehavior : IDeviceBehavior
     {
         private readonly SimClock _clock;
         private readonly Action<TimeSpan> _tick;
@@ -36,6 +37,38 @@ namespace Kean.Tools.RgvSimulatorGui.World
         public object Gate { get; } = new();
 
         protected Action<string> Log { get; }
+
+        /// <summary>交互层（规则引擎）；null = 不参与交互</summary>
+        public SimWorld World { get; set; }
+
+        public DeviceKind Kind => Behavior.Kind;
+
+        IDeviceBehavior IDeviceHandle.Behavior => Behavior;
+
+        /// <summary>交互层：在锁里改，不刷反馈（引擎一轮结束统一 Commit）</summary>
+        public void Mutate(Action<IDeviceBehavior> change)
+        {
+            lock (Gate)
+            {
+                change(Behavior);
+            }
+        }
+
+        T IDeviceHandle.Read<T>(Func<IDeviceBehavior, T> read)
+        {
+            lock (Gate)
+            {
+                return read(Behavior);
+            }
+        }
+
+        public void Commit()
+        {
+            lock (Gate)
+            {
+                Flush();
+            }
+        }
 
         /// <summary>挂到时钟上开始推进（传输层起来之后再调）</summary>
         protected void StartClock() => _clock?.Add(_tick);
@@ -66,6 +99,8 @@ namespace Kean.Tools.RgvSimulatorGui.World
             {
                 Behavior.Tick(elapsed);
                 AfterTick();
+                // yzc 本拍发的事件马上交给规则推进，在刷反馈之前：事件引起的变化和设备自己的变化落在同一帧
+                World?.Engine.Pump();
                 Flush();
             }
         }
@@ -80,6 +115,10 @@ namespace Kean.Tools.RgvSimulatorGui.World
 
         private void OnRaised(string name, object arg)
         {
+            if (name != "warn")
+            {
+                World?.Engine.Enqueue(Device, name, arg);
+            }
             // yzc 告警单独成一类事件（ev=warn），其余为 ev=event（arrive / leave / lift / lower …）
             MessageTrace.Write(Device, name == "warn" ? "warn" : "event", w =>
             {
@@ -109,17 +148,25 @@ namespace Kean.Tools.RgvSimulatorGui.World
     /// 写入覆盖触发字段（智世车是 update）时，解出整块命令交给行为类；行为类改了命令字段（受理后清 update）就写回命令区。
     /// 每次推进后按 Fill 把反馈编进反馈区（没填的字段保持寄存器原值）。
     /// </summary>
-    internal sealed class ModbusDeviceHost<TBehavior> : DeviceHost<TBehavior> where TBehavior : IDeviceBehavior
+    internal sealed class ModbusDeviceHost<TBehavior> : DeviceHost<TBehavior>, IFieldPort where TBehavior : IDeviceBehavior
     {
-        private readonly int _triggerRegister;
+        private readonly int _triggerRegister = -1;
 
         public ModbusDeviceHost(int device, ProtocolTable table, TBehavior behavior, ModbusTcpSlave slave, string triggerField, SimClock clock, Action<string> log)
             : base(device, table, behavior, clock, log)
         {
-            var trigger = table.Command.Find(triggerField) ?? throw new ProtocolException($"{table.Name} 的命令区没有触发字段 {triggerField}");
-            _triggerRegister = table.Command.Address + trigger.At;
+            // yzc triggerField 为 null：扫描型设备（提升机 PLC），不按写入触发，行为类每个扫描周期自己读写区
+            if (triggerField != null)
+            {
+                var trigger = table.Command.Find(triggerField) ?? throw new ProtocolException($"{table.Name} 的命令区没有触发字段 {triggerField}");
+                _triggerRegister = table.Command.Address + trigger.At;
+            }
             Slave = slave;
             slave.Written += OnWritten;
+            if (behavior is IScannedDevice scanned)
+            {
+                scanned.Port = this;
+            }
             lock (Gate)
             {
                 Flush();
@@ -154,7 +201,7 @@ namespace Kean.Tools.RgvSimulatorGui.World
         private void OnWritten(ushort address, ushort[] values)
         {
             // yzc 写入覆盖触发字段才交给行为类判定（FC06 / FC16 都算）
-            if (_triggerRegister < address || _triggerRegister >= address + values.Length)
+            if (_triggerRegister < 0 || _triggerRegister < address || _triggerRegister >= address + values.Length)
             {
                 return;
             }
@@ -188,10 +235,51 @@ namespace Kean.Tools.RgvSimulatorGui.World
             var layout = Table.Feedback;
             var fields = new Fields();
             Behavior.Fill(fields);
-            var frame = ProtocolTable.ToBytes(Slave.ReadBlock(layout.Address, layout.Count));
+            var current = Slave.ReadBlock(layout.Address, layout.Count);
+            var frame = ProtocolTable.ToBytes(current);
             layout.EncodeInto(frame, fields);
-            Slave.WriteBlock(layout.Address, ProtocolTable.ToRegisters(frame));
+            WriteChanged(layout.Address, current, ProtocolTable.ToRegisters(frame));
         }
+
+        /// <summary>只写变了的寄存器：WCS 也会写反馈区（提升机的 taskUpdate=2），整块回写会把它盖掉</summary>
+        private void WriteChanged(int address, ushort[] current, ushort[] wanted)
+        {
+            // yzc 从第一个变化到最后一个变化一次写入（主站不会读到写了一半的帧），没变的寄存器不碰
+            int first = 0, last = wanted.Length - 1;
+            while (first < wanted.Length && current[first] == wanted[first])
+            {
+                first++;
+            }
+            if (first == wanted.Length)
+            {
+                return;
+            }
+            while (current[last] == wanted[last])
+            {
+                last--;
+            }
+            Slave.WriteBlock(address + first, wanted[first..(last + 1)]);
+        }
+
+        // ===== IFieldPort：按字段名直接读写寄存器（扫描型设备用）=====
+
+        private long ReadField(FrameLayout layout, string name) => layout.Decode(Slave.ReadBlock(layout.Address, layout.Count)).Int(name);
+
+        private void WriteField(FrameLayout layout, string name, long value)
+        {
+            var current = Slave.ReadBlock(layout.Address, layout.Count);
+            var frame = ProtocolTable.ToBytes(current);
+            layout.EncodeInto(frame, new Fields { [name] = value });
+            WriteChanged(layout.Address, current, ProtocolTable.ToRegisters(frame));
+        }
+
+        public long Command(string name) => ReadField(Table.Command, name);
+
+        public void SetCommand(string name, long value) => WriteField(Table.Command, name, value);
+
+        public long Feedback(string name) => ReadField(Table.Feedback, name);
+
+        public void SetFeedback(string name, long value) => WriteField(Table.Feedback, name, value);
 
         public override void Dispose()
         {

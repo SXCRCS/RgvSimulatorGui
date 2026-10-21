@@ -30,7 +30,8 @@
     { "hoist": 13002, "tier": 3, "side": "rack",  "conveyor": 12023 },
     { "hoist": 13002, "tier": 1, "side": "floor", "conveyor": 12019 }
   ],
-  // 交互规则（阶段 4 加）："rules": ["../rules/standard.json", "rules.json"]
+  // 交互规则：按顺序加载，后加载的同名规则覆盖前面的（本项目要追加 / 覆盖时再加 "rules.json"）
+  "rules": ["../rules/standard.json"],
   // 车的初始位置（货位编码或码值），可选；界面"初始码值"框的默认值
   "start": { "1001": "01-01-01" }
 }
