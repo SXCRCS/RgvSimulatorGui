@@ -31,7 +31,7 @@ namespace Kean.Tools.RgvSimulatorGui
         private ConveyorLine _conveyorLine;                               // 输送线宿主（Core 时钟推进）
         private SimWorld _world;                                          // 交互层：在跑的设备 + 交互规则
         private ConveyorOpcServer _conveyorServer;
-        private readonly ICodeMap _map = SimProject.Current?.Map;   // 货位地图（project.json 的 cells.csv）
+        private ICodeMap _map = SimProject.Current?.Map;            // 货位地图（project.json 的 cells.csv）
         private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(250) };
         private readonly bool _autoStart;
         private int _appliedStep = 1000, _appliedWorkDur = 1500;
@@ -103,6 +103,7 @@ namespace Kean.Tools.RgvSimulatorGui
                 }
                 Log($"日志文件：{LogFile}（窗口里只留最近一段，完整的在这个文件里）");
                 LogProject();
+                RefreshProjectStatus();
                 Log(Trace.MessageTrace.Enabled
                     ? $"报文追踪：{Trace.MessageTrace.Folder}\\日期\\设备号.jsonl（字段表 {Protocol.ProtocolCatalog.Current?.Folder}）"
                     : "报文追踪已关闭（--no-trace）");
@@ -1328,6 +1329,7 @@ namespace Kean.Tools.RgvSimulatorGui
                 return;
             }
             Log($"{project.Summary()}（{project.FilePath}）");
+            Log($"地图和设备清单来自：{project.DataSource}");
             Log(project.AppsettingsPath != null ? $"监听端点取自 {project.AppsettingsPath}" : "监听端点：没找到 RCS 的 appsettings.json");
             foreach (var warning in project.Warnings)
             {

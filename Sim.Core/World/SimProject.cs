@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
@@ -60,13 +61,23 @@ namespace Kean.Tools.RgvSimulatorGui.World
         public List<string> Warnings { get; } = new();
         public bool Ok => Errors.Count == 0;
 
-        public static SimProject Load(string path = null)
+        /// <summary>地图、设备清单的来源（日志 / 界面显示）：库 xxx，或快照</summary>
+        public string DataSource { get; private set; } = "快照";
+
+        /// <summary>这次是从 RCS 库读出来的（false = 用的快照）</summary>
+        public bool FromDatabase { get; private set; }
+
+        /// <summary>快照时间（snapshot.json 里记的读库时间；没有就取 cells 文件的修改时间）</summary>
+        public DateTime? SnapshotTime { get; private set; }
+
+        /// <param name="offline">--offline：只用快照，不连库（回放一律走离线）</param>
+        public static SimProject Load(string path = null, bool offline = false)
         {
             path = Path.GetFullPath(path ?? DefaultPath);
             var project = new SimProject { FilePath = path };
             try
             {
-                project.LoadCore(path);
+                project.LoadCore(path, offline);
             }
             catch (Exception ex)
             {
@@ -75,7 +86,7 @@ namespace Kean.Tools.RgvSimulatorGui.World
             return project;
         }
 
-        private void LoadCore(string path)
+        private void LoadCore(string path, bool offline)
         {
             string folder = Path.GetDirectoryName(path);
             var root = JsonNode.Parse(File.ReadAllText(path), documentOptions: JsonOptions)?.AsObject()
@@ -116,18 +127,178 @@ namespace Kean.Tools.RgvSimulatorGui.World
                 RuleSet = Interactions.RuleSet.Load(Rules, Errors);
             }
 
-            // 设备清单 + 行为匹配 + 监听端点
-            var devices = LoadDevices(Resolve(folder, (string)root["devices"] ?? "devices.json"));
+            // 先找 RCS 的 appsettings（监听端点、库连接都从它来），再从库读地图和设备清单（读不到用快照）
             var connections = LoadConnections(folder, (string)root["rcsAppsettings"]);
+            string cellsPath = Resolve(folder, (string)root["cells"] ?? "cells.csv");
+            string devicesPath = Resolve(folder, (string)root["devices"] ?? "devices.json");
+            ReadDatabase(root["database"] as JsonObject, folder, cellsPath, devicesPath, offline);
+
+            // 设备清单 + 行为匹配 + 监听端点
+            var devices = LoadDevices(devicesPath);
             var behaviors = (root["behaviors"] as JsonArray)?.OfType<JsonObject>().ToList() ?? new List<JsonObject>();
             Devices = devices.Select(d => Match(d, behaviors, connections)).ToList();
 
             // 货位地图（提升机车位缺层按 devices.json 里的提升机查）
             var hoists = Devices.Where(d => string.Equals(d.Type, "Elevator", StringComparison.OrdinalIgnoreCase)).Select(d => d.Id).ToList();
-            Map = CellMap.Load(Resolve(folder, (string)root["cells"] ?? "cells.csv"), SharedCodes, hoists, Errors);
+            Map = CellMap.Load(cellsPath, SharedCodes, hoists, Errors);
 
             LoadDocks(root["docks"] as JsonArray);
             LoadStart(root["start"] as JsonObject);
+        }
+
+        /// <summary>
+        /// project.json 的 database 段（cells、devices 两条 select）：从 RCS 库读，读成功写快照（cells.csv / devices.json 同格式 + snapshot.json 记时间）；
+        /// 连不上、或 --offline 时用快照。没有 database 段就只用 cells / devices 文件。
+        /// </summary>
+        private void ReadDatabase(JsonObject database, string folder, string cellsPath, string devicesPath, bool offline)
+        {
+            string metaPath = Path.Combine(folder, "snapshot.json");
+            SnapshotTime = ReadSnapshotTime(metaPath, cellsPath);
+            if (database == null)
+            {
+                DataSource = "配置目录里的文件";
+                return;
+            }
+            string cellsSql = (string)database["cells"], devicesSql = (string)database["devices"];
+            if (string.IsNullOrWhiteSpace(cellsSql) || string.IsNullOrWhiteSpace(devicesSql))
+            {
+                Errors.Add("project.json 的 database 段要有 cells、devices 两条 select");
+                return;
+            }
+            string snapshot = SnapshotTime is DateTime time ? $"快照（{time:yyyy-MM-dd HH:mm:ss}）" : "快照（时间未知）";
+            if (offline)
+            {
+                DataSource = snapshot + "，--offline 不连库";
+                return;
+            }
+            if (AppsettingsPath == null)
+            {
+                DataSource = snapshot;
+                Warnings.Add($"找不到 RCS 的 appsettings.json，连不了库，用{snapshot}启动");
+                return;
+            }
+            string description = "RCS 库";
+            try
+            {
+                var db = RcsDatabase.FromAppsettings(AppsettingsPath);
+                description = db.Description;
+                var cells = db.Select(cellsSql);
+                var devices = db.Select(devicesSql);
+                string csv = CellsCsv(cells);
+                string json = DevicesJson(devices);
+                // yzc 快照：内容变了才重写 cells / devices（文件时间不乱跳），snapshot.json 每次记读库时间
+                WriteIfChanged(cellsPath, csv);
+                WriteIfChanged(devicesPath, json);
+                var now = DateTime.Now;
+                var meta = new JsonObject
+                {
+                    ["time"] = now.ToString("yyyy-MM-dd HH:mm:ss"),
+                    ["from"] = description,
+                    ["cells"] = cells.Count,
+                    ["devices"] = devices.Count
+                };
+                File.WriteAllText(metaPath, meta.ToJsonString(PrettyJson) + "\n", new System.Text.UTF8Encoding(false));
+                SnapshotTime = now;
+                FromDatabase = true;
+                DataSource = $"{description}（{cells.Count} 格、{devices.Count} 台，已写快照）";
+            }
+            catch (Exception ex)
+            {
+                DataSource = snapshot;
+                Warnings.Add($"读 {description} 失败：{RcsDatabase.Explain(ex)}；用{snapshot}启动");
+            }
+        }
+
+        private static readonly JsonSerializerOptions PrettyJson = new()
+        {
+            WriteIndented = true,
+            Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+        };
+
+        private static DateTime? ReadSnapshotTime(string metaPath, string cellsPath)
+        {
+            try
+            {
+                if (File.Exists(metaPath) && JsonNode.Parse(File.ReadAllText(metaPath))?["time"] is JsonNode time
+                    && DateTime.TryParse((string)time, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed))
+                {
+                    return parsed;
+                }
+            }
+            catch
+            {
+                // snapshot.json 坏了就退回文件时间
+            }
+            return File.Exists(cellsPath) ? File.GetLastWriteTime(cellsPath) : null;
+        }
+
+        private static void WriteIfChanged(string path, string text)
+        {
+            if (File.Exists(path) && File.ReadAllText(path) == text)
+            {
+                return;
+            }
+            File.WriteAllText(path, text, new System.Text.UTF8Encoding(false));
+        }
+
+        /// <summary>cells 查询结果 → cells.csv（列：cell,tier,bay,row,code,device）</summary>
+        private static string CellsCsv(List<Dictionary<string, object>> rows)
+        {
+            var columns = CellMap.Header.Split(',');
+            var text = new System.Text.StringBuilder(CellMap.Header).Append('\n');
+            foreach (var row in rows)
+            {
+                foreach (var column in columns)
+                {
+                    if (!row.ContainsKey(column))
+                    {
+                        throw new InvalidDataException($"cells 查询结果缺列 {column}（要有 {CellMap.Header}）");
+                    }
+                }
+                text.Append(string.Join(",", columns.Select(c => Convert.ToString(row[c], CultureInfo.InvariantCulture)?.Trim() ?? ""))).Append('\n');
+            }
+            return text.ToString();
+        }
+
+        /// <summary>devices 查询结果 → devices.json（列：id,source,type,driver,name,disabled,params；params 是 RCS 的 device_params 原文）</summary>
+        private static string DevicesJson(List<Dictionary<string, object>> rows)
+        {
+            var array = new JsonArray();
+            foreach (var row in rows)
+            {
+                if (!row.TryGetValue("id", out var id) || id == null)
+                {
+                    throw new InvalidDataException("devices 查询结果缺列 id");
+                }
+                var item = new JsonObject { ["id"] = Convert.ToInt32(id, CultureInfo.InvariantCulture) };
+                foreach (var key in new[] { "source", "type", "name", "driver" })
+                {
+                    if (row.TryGetValue(key, out var value) && value != null)
+                    {
+                        item[key] = Convert.ToString(value, CultureInfo.InvariantCulture);
+                    }
+                }
+                if (row.TryGetValue("disabled", out var disabled) && disabled != null)
+                {
+                    item["disabled"] = disabled is bool b ? b : Convert.ToInt64(disabled, CultureInfo.InvariantCulture) != 0;
+                }
+                string parameters = row.TryGetValue("params", out var p) ? Convert.ToString(p, CultureInfo.InvariantCulture) : null;
+                JsonNode node = null;
+                if (!string.IsNullOrWhiteSpace(parameters))
+                {
+                    try
+                    {
+                        node = JsonNode.Parse(parameters, documentOptions: JsonOptions);
+                    }
+                    catch (JsonException)
+                    {
+                        node = JsonValue.Create(parameters);   // 不是 JSON：原样留着，加载时当没有参数
+                    }
+                }
+                item["params"] = node ?? new JsonObject();
+                array.Add(item);
+            }
+            return array.ToJsonString(PrettyJson) + "\n";
         }
 
         private List<(int Id, string Type, JsonObject Params)> LoadDevices(string path)
@@ -146,6 +317,12 @@ namespace Kean.Tools.RgvSimulatorGui.World
                 if (id == 0)
                 {
                     Warnings.Add($"{Path.GetFileName(path)} 有一项没有 id，已跳过");
+                    continue;
+                }
+                // yzc RCS 里停用的设备（wcs_device 的 devce_disable）不模拟
+                if ((bool?)item["disabled"] == true)
+                {
+                    Warnings.Add($"设备 {id} 在 RCS 里已停用，不模拟");
                     continue;
                 }
                 list.Add((id, (string)item["type"] ?? "", item["params"] as JsonObject ?? new JsonObject()));

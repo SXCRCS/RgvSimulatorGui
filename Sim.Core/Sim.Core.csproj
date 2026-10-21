@@ -13,6 +13,9 @@
 	<ItemGroup>
 	  <!-- OPC UA 服务器（与 RCS 用的是同一套包） -->
 	  <PackageReference Include="OPCFoundation.NetStandard.Opc.Ua" Version="1.5.374.126" />
+	  <!-- 直连 RCS 库只读取数（阶段 6）：驱动版本与 RCS 一致（Npgsql 9.0.1 连瀚高，SqlClient 5.2.2 连 SQL Server） -->
+	  <PackageReference Include="Npgsql" Version="9.0.1" />
+	  <PackageReference Include="Microsoft.Data.SqlClient" Version="5.2.2" />
 	</ItemGroup>
 
 	<ItemGroup>

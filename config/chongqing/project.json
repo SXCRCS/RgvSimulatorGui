@@ -1,8 +1,19 @@
-// 重庆项目配置（设计文档第 6 节）。cells.csv、devices.json 由同目录 export.sql 从本地瀚高库只读导出。
+// 重庆项目配置（设计文档第 6 节）。启动时按 database 段从 RCS 在用的瀚高库只读取地图和设备清单，
+// 读成功写快照 cells.csv / devices.json（+ snapshot.json 记时间）；库连不上或 --offline 时用快照。
 {
   "project": "chongqing",
-  // 读 Connections 段：server 名 → 监听地址。相对本文件；在输出目录里找不到时沿上级目录找 SXC_CQ/RCS.Presentation.Rest/appsettings.json
+  // 读 Connections 段（server 名 → 监听地址）和 Database:Default（库连接，账号密码只在运行时读，不抄过来）。
+  // 相对本文件；在输出目录里找不到时沿上级目录找 SXC_CQ/RCS.Presentation.Rest/appsettings.json
   "rcsAppsettings": "../../../../SXC_CQ/RCS.Presentation.Rest/appsettings.json",
+  // 从库读的两条 select（只读；瀚高会话设 default_transaction_read_only）
+  "database": {
+    // 货位地图：6 列 cell,tier,bay,row,code,device。code = 二维码码值（rcs_wcscell.cell_id），轿厢位置由 sharedCodes 覆盖；
+    // device = 关联设备号（提升机车位、输送线口）；货位类型 -1 是墙，不进地图（用户 2026-10-20 确认：不存在的货位走不通）
+    "cells": "select w.cell_code as cell, w.f_z as tier, w.f_x as bay, w.f_y as row, r.cell_id as code, nullif(w.cell_code_wms, '') as device from wcs_cell w join rcs_wcscell r on r.cell_code = w.cell_code where coalesce(w.cell_type, 0) <> -1 order by w.f_z, w.f_x, w.f_y",
+    // 设备清单：t_device_main（输送线、提升机、巷道、扫码器、安全门）+ wcs_device（车，device_kind=3）；params 原样取 device_params
+    "devices": "select cast(device_id as int) as id, 't_device_main' as source, device_type as type, device_driver as driver, cast(null as varchar) as name, 0 as disabled, cast(device_params as text) as params from t_device_main union all select cast(deviceno as int), 'wcs_device', case when device_kind = 3 then 'Vehicle' else device_type end, device_driver, device_name, case when coalesce(devce_disable, 0) <> 0 then 1 else 0 end, cast(device_params as text) from wcs_device order by 2, 1"
+  },
+  // 快照（也是 --offline / 回放用的数据）
   "cells": "cells.csv",
   "devices": "devices.json",
   "opcua": { "namespaceIndex": 3, "nodeTemplate": "{server}.{tag}" },             // 迁就 RCS 写死的 ns=3

@@ -11,7 +11,7 @@ namespace Kean.Tools.RgvSimulatorGui
     /// 四向车 / 提升机 / 输送线模拟器的可视化外壳（WPF）。
     /// 协议、行为、传输、追踪在 Sim.Core（子目录 Sim.Core），本工程只做界面（提升机、输送线阶段 4 再迁进 Core）。
     /// 命令行：--start 自动起车；--no-trace 关追踪；--scenario 文件 按用例 sim 段建设备；--control 端口 本机控制口（故障注入）；
-    /// --project 文件 项目配置（缺省 config\chongqing\project.json）。
+    /// --project 文件 项目配置（缺省 config\chongqing\project.json）；--offline 只用快照、不连 RCS 库（回放一律走离线）。
     /// </summary>
     public partial class App : Application
     {
@@ -32,7 +32,9 @@ namespace Kean.Tools.RgvSimulatorGui
             }
             var args = e.Args ?? Array.Empty<string>();
             // yzc 项目配置（货位地图、设备清单）加载时校验：编码重复、非共用码重复、初始位置不在图上、提升机车位缺层，有错就拒绝启动
-            var project = World.SimProject.Load(Option(args, "--project"));
+            // yzc 地图、设备清单启动时从 RCS 库只读取一次（--offline 只用快照），库连不上用快照
+            bool offline = args.Any(a => string.Equals(a, "--offline", StringComparison.OrdinalIgnoreCase));
+            var project = World.SimProject.Load(Option(args, "--project"), offline);
             if (!project.Ok)
             {
                 MessageBox.Show($"项目配置校验不通过，模拟器不启动：{project.FilePath}{Environment.NewLine}{Environment.NewLine}"
@@ -66,7 +68,7 @@ namespace Kean.Tools.RgvSimulatorGui
                 }
             }
             int.TryParse(Option(args, "--control"), out int controlPort);
-            new MainWindow(autoStart) { Scenario = scenario, ControlPort = controlPort }.Show();
+            new MainWindow(autoStart) { Scenario = scenario, ControlPort = controlPort, Offline = offline }.Show();
         }
 
         /// <summary>取 "--名字 值" 的值；没有返回 null</summary>

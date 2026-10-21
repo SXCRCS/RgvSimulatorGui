@@ -1,587 +1,621 @@
 [
-    {
-        "id": 1801,
-        "type": "Laneway",
-        "driver": "LanewayStandardDriver",
-        "params": {
-            "layer": 1
-        },
-        "source": "t_device_main"
-    },
-    {
-        "id": 1802,
-        "type": "Laneway",
-        "driver": "LanewayStandardDriver",
-        "params": {
-            "layer": 2
-        },
-        "source": "t_device_main"
-    },
-    {
-        "id": 1803,
-        "type": "Laneway",
-        "driver": "LanewayStandardDriver",
-        "params": {
-            "layer": 3
-        },
-        "source": "t_device_main"
-    },
-    {
-        "id": 12001,
-        "type": "Conveyor",
-        "driver": "ConveyorStandardDriver",
-        "params": {
-            "server": "S7 connection_19",
-            "readTag": "DB2.0,b,10",
-            "writeTag": "DB1.0,b,10",
-            "connection": "SiemensPlcConnection",
-            "loadSensor": 1
-        },
-        "source": "t_device_main"
-    },
-    {
-        "id": 12002,
-        "type": "Conveyor",
-        "driver": "ConveyorStandardDriver",
-        "params": {
-            "server": "S7 connection_19",
-            "readTag": "DB2.10,b,10",
-            "writeTag": "DB1.10,b,10",
-            "connection": "SiemensPlcConnection",
-            "loadSensor": 1
-        },
-        "source": "t_device_main"
-    },
-    {
-        "id": 12003,
-        "type": "Conveyor",
-        "driver": "ConveyorStandardDriver",
-        "params": {
-            "server": "S7 connection_19",
-            "readTag": "DB2.20,b,10",
-            "writeTag": "DB1.20,b,10",
-            "connection": "SiemensPlcConnection",
-            "loadSensor": 1
-        },
-        "source": "t_device_main"
-    },
-    {
-        "id": 12004,
-        "type": "Conveyor",
-        "driver": "ConveyorStandardDriver",
-        "params": {
-            "server": "S7 connection_19",
-            "readTag": "DB2.30,b,10",
-            "writeTag": "DB1.30,b,10",
-            "connection": "SiemensPlcConnection",
-            "loadSensor": 1
-        },
-        "source": "t_device_main"
-    },
-    {
-        "id": 12005,
-        "type": "Conveyor",
-        "driver": "ConveyorStandardDriver",
-        "params": {
-            "server": "S7 connection_19",
-            "readTag": "DB2.40,b,10",
-            "writeTag": "DB1.40,b,10",
-            "connection": "SiemensPlcConnection",
-            "loadSensor": 1
-        },
-        "source": "t_device_main"
-    },
-    {
-        "id": 12006,
-        "type": "Conveyor",
-        "driver": "ConveyorStandardDriver",
-        "params": {
-            "server": "S7 connection_19",
-            "readTag": "DB2.50,b,10",
-            "writeTag": "DB1.50,b,10",
-            "connection": "SiemensPlcConnection",
-            "loadSensor": 1
-        },
-        "source": "t_device_main"
-    },
-    {
-        "id": 12007,
-        "type": "Conveyor",
-        "driver": "ConveyorStandardDriver",
-        "params": {
-            "server": "S7 connection_19",
-            "readTag": "DB2.60,b,10",
-            "writeTag": "DB1.60,b,10",
-            "connection": "SiemensPlcConnection",
-            "loadSensor": 1
-        },
-        "source": "t_device_main"
-    },
-    {
-        "id": 12008,
-        "type": "Conveyor",
-        "driver": "ConveyorStandardDriver",
-        "params": {
-            "server": "S7 connection_19",
-            "readTag": "DB2.70,b,10",
-            "writeTag": "DB1.70,b,10",
-            "connection": "SiemensPlcConnection",
-            "loadSensor": 1
-        },
-        "source": "t_device_main"
-    },
-    {
-        "id": 12009,
-        "type": "Conveyor",
-        "driver": "ConveyorStandardDriver",
-        "params": {
-            "server": "S7 connection_19",
-            "readTag": "DB2.80,b,10",
-            "writeTag": "DB1.80,b,10",
-            "connection": "SiemensPlcConnection",
-            "loadSensor": 1
-        },
-        "source": "t_device_main"
-    },
-    {
-        "id": 12010,
-        "type": "Conveyor",
-        "driver": "ConveyorStandardDriver",
-        "params": {
-            "server": "S7 connection_19",
-            "readTag": "DB2.90,b,10",
-            "writeTag": "DB1.90,b,10",
-            "connection": "SiemensPlcConnection",
-            "loadSensor": 1
-        },
-        "source": "t_device_main"
-    },
-    {
-        "id": 12011,
-        "type": "Conveyor",
-        "driver": "ConveyorStandardDriver",
-        "params": {
-            "server": "S7 connection_19",
-            "readTag": "DB2.100,b,10",
-            "writeTag": "DB1.100,b,10",
-            "connection": "SiemensPlcConnection",
-            "coordinate": "01-42-13",
-            "loadSensor": 1
-        },
-        "source": "t_device_main"
-    },
-    {
-        "id": 12012,
-        "type": "Conveyor",
-        "driver": "ConveyorStandardDriver",
-        "params": {
-            "server": "S7 connection_19",
-            "readTag": "DB2.110,b,10",
-            "writeTag": "DB1.110,b,10",
-            "connection": "SiemensPlcConnection",
-            "coordinate": "02-42-13",
-            "loadSensor": 1
-        },
-        "source": "t_device_main"
-    },
-    {
-        "id": 12013,
-        "type": "Conveyor",
-        "driver": "ConveyorStandardDriver",
-        "params": {
-            "server": "S7 connection_19",
-            "readTag": "DB2.120,b,10",
-            "writeTag": "DB1.120,b,10",
-            "connection": "SiemensPlcConnection",
-            "coordinate": "03-42-13",
-            "loadSensor": 1
-        },
-        "source": "t_device_main"
-    },
-    {
-        "id": 12014,
-        "type": "Conveyor",
-        "driver": "ConveyorStandardDriver",
-        "params": {
-            "server": "S7 connection_19",
-            "readTag": "DB2.130,b,10",
-            "writeTag": "DB1.130,b,10",
-            "connection": "SiemensPlcConnection",
-            "loadSensor": 1
-        },
-        "source": "t_device_main"
-    },
-    {
-        "id": 12015,
-        "type": "Conveyor",
-        "driver": "ConveyorStandardDriver",
-        "params": {
-            "server": "S7 connection_19",
-            "readTag": "DB2.140,b,10",
-            "writeTag": "DB1.140,b,10",
-            "connection": "SiemensPlcConnection",
-            "loadSensor": 1
-        },
-        "source": "t_device_main"
-    },
-    {
-        "id": 12016,
-        "type": "Conveyor",
-        "driver": "ConveyorStandardDriver",
-        "params": {
-            "server": "S7 connection_19",
-            "readTag": "DB2.150,b,10",
-            "writeTag": "DB1.150,b,10",
-            "connection": "SiemensPlcConnection",
-            "loadSensor": 1
-        },
-        "source": "t_device_main"
-    },
-    {
-        "id": 12017,
-        "type": "Conveyor",
-        "driver": "ConveyorStandardDriver",
-        "params": {
-            "server": "S7 connection_19",
-            "readTag": "DB2.160,b,10",
-            "writeTag": "DB1.160,b,10",
-            "connection": "SiemensPlcConnection",
-            "loadSensor": 1
-        },
-        "source": "t_device_main"
-    },
-    {
-        "id": 12018,
-        "type": "Conveyor",
-        "driver": "ConveyorStandardDriver",
-        "params": {
-            "server": "S7 connection_19",
-            "readTag": "DB2.170,b,10",
-            "writeTag": "DB1.170,b,10",
-            "connection": "SiemensPlcConnection",
-            "loadSensor": 1
-        },
-        "source": "t_device_main"
-    },
-    {
-        "id": 12019,
-        "type": "Conveyor",
-        "driver": "ConveyorStandardDriver",
-        "params": {
-            "server": "S7 connection_19",
-            "readTag": "DB2.180,b,10",
-            "writeTag": "DB1.180,b,10",
-            "connection": "SiemensPlcConnection",
-            "loadSensor": 1
-        },
-        "source": "t_device_main"
-    },
-    {
-        "id": 12020,
-        "type": "Conveyor",
-        "driver": "ConveyorStandardDriver",
-        "params": {
-            "server": "S7 connection_19",
-            "readTag": "DB2.190,b,10",
-            "writeTag": "DB1.190,b,10",
-            "connection": "SiemensPlcConnection",
-            "loadSensor": 1
-        },
-        "source": "t_device_main"
-    },
-    {
-        "id": 12021,
-        "type": "Conveyor",
-        "driver": "ConveyorStandardDriver",
-        "params": {
-            "server": "S7 connection_19",
-            "readTag": "DB2.200,b,10",
-            "writeTag": "DB1.200,b,10",
-            "connection": "SiemensPlcConnection",
-            "coordinate": "01-46-03",
-            "loadSensor": 1
-        },
-        "source": "t_device_main"
-    },
-    {
-        "id": 12022,
-        "type": "Conveyor",
-        "driver": "ConveyorStandardDriver",
-        "params": {
-            "server": "S7 connection_19",
-            "readTag": "DB2.210,b,10",
-            "writeTag": "DB1.210,b,10",
-            "connection": "SiemensPlcConnection",
-            "coordinate": "02-46-03",
-            "loadSensor": 1
-        },
-        "source": "t_device_main"
-    },
-    {
-        "id": 12023,
-        "type": "Conveyor",
-        "driver": "ConveyorStandardDriver",
-        "params": {
-            "server": "S7 connection_19",
-            "readTag": "DB2.220,b,10",
-            "writeTag": "DB1.220,b,10",
-            "connection": "SiemensPlcConnection",
-            "coordinate": "03-46-03",
-            "loadSensor": 1
-        },
-        "source": "t_device_main"
-    },
-    {
-        "id": 13001,
-        "type": "Elevator",
-        "driver": "ElevatorModbusDriver",
-        "params": {
-            "coord1": "01-42-10",
-            "coord2": "02-42-10",
-            "coord3": "03-42-10",
-            "server": "LIFT_1",
-            "unitId": 1,
-            "readTag": "DB2.750,b,10",
-            "writeTag": "DB1.750,b,10",
-            "conveyor1": "12011",
-            "conveyor2": "12012",
-            "conveyor3": "12013",
-            "connection": "ModbusElevatorConnection",
-            "loadSensor": 1,
-            "instructionSensor": {
-                "2": [
-                    0,
-                    2
-                ],
-                "3": [
-                    3
-                ]
-            }
-        },
-        "source": "t_device_main"
-    },
-    {
-        "id": 13002,
-        "type": "Elevator",
-        "driver": "ElevatorModbusDriver",
-        "params": {
-            "coord1": "01-42-10",
-            "coord2": "02-01-12",
-            "coord3": "03-01-12",
-            "coord4": "04-01-12",
-            "coord5": "05-01-12",
-            "server": "LIFT_2",
-            "unitId": 1,
-            "readTag": "DB2.760,b,10",
-            "writeTag": "DB1.760,b,10",
-            "conveyor1": "12032",
-            "conveyor2": "22002",
-            "conveyor3": "32002",
-            "conveyor4": "42002",
-            "conveyor5": "52002",
-            "connection": "ModbusElevatorConnection",
-            "loadSensor": 1,
-            "instructionSensor": {
-                "2": [
-                    0,
-                    2
-                ],
-                "3": [
-                    3
-                ]
-            }
-        },
-        "source": "t_device_main"
-    },
-    {
-        "id": 17001,
-        "type": "Scanner",
-        "driver": "ScannerStandardDriver",
-        "params": {
-            "server": "S7 connection_19",
-            "readTag": "DB2.790,b,30",
-            "trigger": 1,
-            "conveyor": 12003,
-            "triggerT": 2,
-            "writeTag": "DB2.790,b,30",
-            "warehouse": 1,
-            "connection": "SiemensPlcConnection"
-        },
-        "source": "t_device_main"
-    },
-    {
-        "id": 17002,
-        "type": "Scanner",
-        "driver": "ScannerStandardDriver",
-        "params": {
-            "server": "S7 connection_19",
-            "readTag": "DB2.820,b,30",
-            "trigger": 1,
-            "conveyor": 12006,
-            "triggerT": 2,
-            "writeTag": "DB2.820,b,30",
-            "warehouse": 1,
-            "connection": "SiemensPlcConnection"
-        },
-        "source": "t_device_main"
-    },
-    {
-        "id": 19001,
-        "type": "SafetyDoor",
-        "driver": "SafetyDoorStandardDriver",
-        "params": {
-            "server": "S7 connection_20",
-            "readTag": "DB2.1000,b,11",
-            "writeTag": "DB1.1000,b,10",
-            "connection": "SiemensPlcConnection"
-        },
-        "source": "t_device_main"
-    },
-    {
-        "id": 19002,
-        "type": "SafetyDoor",
-        "driver": "SafetyDoorStandardDriver",
-        "params": {
-            "server": "S7 connection_20",
-            "readTag": "DB1.1000,b,11",
-            "writeTag": "DB1.1001,b,1",
-            "connection": "SiemensPlcConnection"
-        },
-        "source": "t_device_main"
-    },
-    {
-        "id": 19003,
-        "type": "SafetyDoor",
-        "driver": "SafetyDoorStandardDriver",
-        "params": {
-            "server": "S7 connection_20",
-            "readTag": "DB1.1000,b,11",
-            "writeTag": "DB1.1002,b,1",
-            "connection": "SiemensPlcConnection"
-        },
-        "source": "t_device_main"
-    },
-    {
-        "id": 19004,
-        "type": "SafetyDoor",
-        "driver": "SafetyDoorStandardDriver",
-        "params": {
-            "server": "S7 connection_20",
-            "readTag": "DB1.1000,b,11",
-            "writeTag": "DB1.1003,b,1",
-            "connection": "SiemensPlcConnection"
-        },
-        "source": "t_device_main"
-    },
-    {
-        "id": 1001,
-        "name": "1001-四向车",
-        "type": "Vehicle",
-        "driver": "FourWayVehicleStandardDriver",
-        "params": {
-            "server": "RGV_1001",
-            "connection": "ModbusVehicalConnection",
-            "loadSensor": 1
-        },
-        "source": "wcs_device",
-        "disabled": false
-    },
-    {
-        "id": 1002,
-        "name": "1002-四向车",
-        "type": "Vehicle",
-        "driver": "FourWayVehicleStandardDriver",
-        "params": {
-            "server": "RGV_1002",
-            "connection": "ModbusVehicalConnection",
-            "loadSensor": 1
-        },
-        "source": "wcs_device",
-        "disabled": false
-    },
-    {
-        "id": 1003,
-        "name": "1003-四向车",
-        "type": "Vehicle",
-        "driver": "FourWayVehicleStandardDriver",
-        "params": {
-            "server": "RGV_1003",
-            "connection": "ModbusVehicalConnection",
-            "loadSensor": 1
-        },
-        "source": "wcs_device",
-        "disabled": false
-    },
-    {
-        "id": 1004,
-        "name": "1004-四向车",
-        "type": "Vehicle",
-        "driver": "FourWayVehicleStandardDriver",
-        "params": {
-            "server": "RGV_1004",
-            "connection": "ModbusVehicalConnection",
-            "loadSensor": 1
-        },
-        "source": "wcs_device",
-        "disabled": false
-    },
-    {
-        "id": 1005,
-        "name": "1005-四向车",
-        "type": "Vehicle",
-        "driver": "FourWayVehicleStandardDriver",
-        "params": {
-            "server": "RGV_1005",
-            "connection": "ModbusVehicalConnection",
-            "loadSensor": 1
-        },
-        "source": "wcs_device",
-        "disabled": false
-    },
-    {
-        "id": 1006,
-        "name": "1006-四向车",
-        "type": "Vehicle",
-        "driver": "FourWayVehicleStandardDriver",
-        "params": {
-            "server": "RGV_1006",
-            "connection": "ModbusVehicalConnection",
-            "loadSensor": 1
-        },
-        "source": "wcs_device",
-        "disabled": false
-    },
-    {
-        "id": 4101,
-        "name": "01-47-13",
-        "type": "Laneway",
-        "driver": "LanewayStandardDriver",
-        "params": {
-            "layer": 1
-        },
-        "source": "wcs_device",
-        "disabled": false
-    },
-    {
-        "id": 4102,
-        "name": "02-47-13",
-        "type": "Laneway",
-        "driver": "LanewayStandardDriver",
-        "params": {
-            "layer": 2
-        },
-        "source": "wcs_device",
-        "disabled": false
-    },
-    {
-        "id": 4103,
-        "name": "03-47-13",
-        "type": "Laneway",
-        "driver": "LanewayStandardDriver",
-        "params": {
-            "layer": 3
-        },
-        "source": "wcs_device",
-        "disabled": false
+  {
+    "id": 1801,
+    "source": "t_device_main",
+    "type": "Laneway",
+    "driver": "LanewayStandardDriver",
+    "disabled": false,
+    "params": {
+      "layer": 1
     }
+  },
+  {
+    "id": 1802,
+    "source": "t_device_main",
+    "type": "Laneway",
+    "driver": "LanewayStandardDriver",
+    "disabled": false,
+    "params": {
+      "layer": 2
+    }
+  },
+  {
+    "id": 1803,
+    "source": "t_device_main",
+    "type": "Laneway",
+    "driver": "LanewayStandardDriver",
+    "disabled": false,
+    "params": {
+      "layer": 3
+    }
+  },
+  {
+    "id": 12001,
+    "source": "t_device_main",
+    "type": "Conveyor",
+    "driver": "ConveyorStandardDriver",
+    "disabled": false,
+    "params": {
+      "connection": "SiemensPlcConnection",
+      "server": "S7 connection_19",
+      "readTag": "DB2.0,b,10",
+      "writeTag": "DB1.0,b,10",
+      "loadSensor": 1
+    }
+  },
+  {
+    "id": 12002,
+    "source": "t_device_main",
+    "type": "Conveyor",
+    "driver": "ConveyorStandardDriver",
+    "disabled": false,
+    "params": {
+      "connection": "SiemensPlcConnection",
+      "server": "S7 connection_19",
+      "readTag": "DB2.10,b,10",
+      "writeTag": "DB1.10,b,10",
+      "loadSensor": 1
+    }
+  },
+  {
+    "id": 12003,
+    "source": "t_device_main",
+    "type": "Conveyor",
+    "driver": "ConveyorStandardDriver",
+    "disabled": false,
+    "params": {
+      "connection": "SiemensPlcConnection",
+      "server": "S7 connection_19",
+      "readTag": "DB2.20,b,10",
+      "writeTag": "DB1.20,b,10",
+      "loadSensor": 1
+    }
+  },
+  {
+    "id": 12004,
+    "source": "t_device_main",
+    "type": "Conveyor",
+    "driver": "ConveyorStandardDriver",
+    "disabled": false,
+    "params": {
+      "connection": "SiemensPlcConnection",
+      "server": "S7 connection_19",
+      "readTag": "DB2.30,b,10",
+      "writeTag": "DB1.30,b,10",
+      "loadSensor": 1
+    }
+  },
+  {
+    "id": 12005,
+    "source": "t_device_main",
+    "type": "Conveyor",
+    "driver": "ConveyorStandardDriver",
+    "disabled": false,
+    "params": {
+      "connection": "SiemensPlcConnection",
+      "server": "S7 connection_19",
+      "readTag": "DB2.40,b,10",
+      "writeTag": "DB1.40,b,10",
+      "loadSensor": 1
+    }
+  },
+  {
+    "id": 12006,
+    "source": "t_device_main",
+    "type": "Conveyor",
+    "driver": "ConveyorStandardDriver",
+    "disabled": false,
+    "params": {
+      "connection": "SiemensPlcConnection",
+      "server": "S7 connection_19",
+      "readTag": "DB2.50,b,10",
+      "writeTag": "DB1.50,b,10",
+      "loadSensor": 1
+    }
+  },
+  {
+    "id": 12007,
+    "source": "t_device_main",
+    "type": "Conveyor",
+    "driver": "ConveyorStandardDriver",
+    "disabled": false,
+    "params": {
+      "connection": "SiemensPlcConnection",
+      "server": "S7 connection_19",
+      "readTag": "DB2.60,b,10",
+      "writeTag": "DB1.60,b,10",
+      "loadSensor": 1
+    }
+  },
+  {
+    "id": 12008,
+    "source": "t_device_main",
+    "type": "Conveyor",
+    "driver": "ConveyorStandardDriver",
+    "disabled": false,
+    "params": {
+      "connection": "SiemensPlcConnection",
+      "server": "S7 connection_19",
+      "readTag": "DB2.70,b,10",
+      "writeTag": "DB1.70,b,10",
+      "loadSensor": 1
+    }
+  },
+  {
+    "id": 12009,
+    "source": "t_device_main",
+    "type": "Conveyor",
+    "driver": "ConveyorStandardDriver",
+    "disabled": false,
+    "params": {
+      "connection": "SiemensPlcConnection",
+      "server": "S7 connection_19",
+      "readTag": "DB2.80,b,10",
+      "writeTag": "DB1.80,b,10",
+      "loadSensor": 1
+    }
+  },
+  {
+    "id": 12010,
+    "source": "t_device_main",
+    "type": "Conveyor",
+    "driver": "ConveyorStandardDriver",
+    "disabled": false,
+    "params": {
+      "connection": "SiemensPlcConnection",
+      "server": "S7 connection_19",
+      "readTag": "DB2.90,b,10",
+      "writeTag": "DB1.90,b,10",
+      "loadSensor": 1
+    }
+  },
+  {
+    "id": 12011,
+    "source": "t_device_main",
+    "type": "Conveyor",
+    "driver": "ConveyorStandardDriver",
+    "disabled": false,
+    "params": {
+      "connection": "SiemensPlcConnection",
+      "server": "S7 connection_19",
+      "readTag": "DB2.100,b,10",
+      "writeTag": "DB1.100,b,10",
+      "coordinate": "01-42-13",
+      "loadSensor": 1
+    }
+  },
+  {
+    "id": 12012,
+    "source": "t_device_main",
+    "type": "Conveyor",
+    "driver": "ConveyorStandardDriver",
+    "disabled": false,
+    "params": {
+      "connection": "SiemensPlcConnection",
+      "server": "S7 connection_19",
+      "readTag": "DB2.110,b,10",
+      "writeTag": "DB1.110,b,10",
+      "coordinate": "02-42-13",
+      "loadSensor": 1
+    }
+  },
+  {
+    "id": 12013,
+    "source": "t_device_main",
+    "type": "Conveyor",
+    "driver": "ConveyorStandardDriver",
+    "disabled": false,
+    "params": {
+      "connection": "SiemensPlcConnection",
+      "server": "S7 connection_19",
+      "readTag": "DB2.120,b,10",
+      "writeTag": "DB1.120,b,10",
+      "coordinate": "03-42-13",
+      "loadSensor": 1
+    }
+  },
+  {
+    "id": 12014,
+    "source": "t_device_main",
+    "type": "Conveyor",
+    "driver": "ConveyorStandardDriver",
+    "disabled": false,
+    "params": {
+      "connection": "SiemensPlcConnection",
+      "server": "S7 connection_19",
+      "readTag": "DB2.130,b,10",
+      "writeTag": "DB1.130,b,10",
+      "loadSensor": 1
+    }
+  },
+  {
+    "id": 12015,
+    "source": "t_device_main",
+    "type": "Conveyor",
+    "driver": "ConveyorStandardDriver",
+    "disabled": false,
+    "params": {
+      "connection": "SiemensPlcConnection",
+      "server": "S7 connection_19",
+      "readTag": "DB2.140,b,10",
+      "writeTag": "DB1.140,b,10",
+      "loadSensor": 1
+    }
+  },
+  {
+    "id": 12016,
+    "source": "t_device_main",
+    "type": "Conveyor",
+    "driver": "ConveyorStandardDriver",
+    "disabled": false,
+    "params": {
+      "connection": "SiemensPlcConnection",
+      "server": "S7 connection_19",
+      "readTag": "DB2.150,b,10",
+      "writeTag": "DB1.150,b,10",
+      "loadSensor": 1
+    }
+  },
+  {
+    "id": 12017,
+    "source": "t_device_main",
+    "type": "Conveyor",
+    "driver": "ConveyorStandardDriver",
+    "disabled": false,
+    "params": {
+      "connection": "SiemensPlcConnection",
+      "server": "S7 connection_19",
+      "readTag": "DB2.160,b,10",
+      "writeTag": "DB1.160,b,10",
+      "loadSensor": 1
+    }
+  },
+  {
+    "id": 12018,
+    "source": "t_device_main",
+    "type": "Conveyor",
+    "driver": "ConveyorStandardDriver",
+    "disabled": false,
+    "params": {
+      "connection": "SiemensPlcConnection",
+      "server": "S7 connection_19",
+      "readTag": "DB2.170,b,10",
+      "writeTag": "DB1.170,b,10",
+      "loadSensor": 1
+    }
+  },
+  {
+    "id": 12019,
+    "source": "t_device_main",
+    "type": "Conveyor",
+    "driver": "ConveyorStandardDriver",
+    "disabled": false,
+    "params": {
+      "connection": "SiemensPlcConnection",
+      "server": "S7 connection_19",
+      "readTag": "DB2.180,b,10",
+      "writeTag": "DB1.180,b,10",
+      "loadSensor": 1
+    }
+  },
+  {
+    "id": 12020,
+    "source": "t_device_main",
+    "type": "Conveyor",
+    "driver": "ConveyorStandardDriver",
+    "disabled": false,
+    "params": {
+      "connection": "SiemensPlcConnection",
+      "server": "S7 connection_19",
+      "readTag": "DB2.190,b,10",
+      "writeTag": "DB1.190,b,10",
+      "loadSensor": 1
+    }
+  },
+  {
+    "id": 12021,
+    "source": "t_device_main",
+    "type": "Conveyor",
+    "driver": "ConveyorStandardDriver",
+    "disabled": false,
+    "params": {
+      "connection": "SiemensPlcConnection",
+      "server": "S7 connection_19",
+      "readTag": "DB2.200,b,10",
+      "writeTag": "DB1.200,b,10",
+      "coordinate": "01-46-03",
+      "loadSensor": 1
+    }
+  },
+  {
+    "id": 12022,
+    "source": "t_device_main",
+    "type": "Conveyor",
+    "driver": "ConveyorStandardDriver",
+    "disabled": false,
+    "params": {
+      "connection": "SiemensPlcConnection",
+      "server": "S7 connection_19",
+      "readTag": "DB2.210,b,10",
+      "writeTag": "DB1.210,b,10",
+      "coordinate": "02-46-03",
+      "loadSensor": 1
+    }
+  },
+  {
+    "id": 12023,
+    "source": "t_device_main",
+    "type": "Conveyor",
+    "driver": "ConveyorStandardDriver",
+    "disabled": false,
+    "params": {
+      "connection": "SiemensPlcConnection",
+      "server": "S7 connection_19",
+      "readTag": "DB2.220,b,10",
+      "writeTag": "DB1.220,b,10",
+      "coordinate": "03-46-03",
+      "loadSensor": 1
+    }
+  },
+  {
+    "id": 13001,
+    "source": "t_device_main",
+    "type": "Elevator",
+    "driver": "ElevatorModbusDriver",
+    "disabled": false,
+    "params": {
+      "connection": "ModbusElevatorConnection",
+      "server": "LIFT_1",
+      "unitId": 1,
+      "readTag": "DB2.750,b,10",
+      "writeTag": "DB1.750,b,10",
+      "coord1": "01-42-10",
+      "coord2": "02-42-10",
+      "coord3": "03-42-10",
+      "conveyor1": "12011",
+      "conveyor2": "12012",
+      "conveyor3": "12013",
+      "loadSensor": 1,
+      "instructionSensor": {
+        "2": [
+          0,
+          2
+        ],
+        "3": [
+          3
+        ]
+      }
+    }
+  },
+  {
+    "id": 13002,
+    "source": "t_device_main",
+    "type": "Elevator",
+    "driver": "ElevatorModbusDriver",
+    "disabled": false,
+    "params": {
+      "connection": "ModbusElevatorConnection",
+      "server": "LIFT_2",
+      "unitId": 1,
+      "readTag": "DB2.760,b,10",
+      "writeTag": "DB1.760,b,10",
+      "coord1": "01-42-10",
+      "coord2": "02-01-12",
+      "coord3": "03-01-12",
+      "coord4": "04-01-12",
+      "coord5": "05-01-12",
+      "conveyor1": "12032",
+      "conveyor2": "22002",
+      "conveyor3": "32002",
+      "conveyor4": "42002",
+      "conveyor5": "52002",
+      "loadSensor": 1,
+      "instructionSensor": {
+        "2": [
+          0,
+          2
+        ],
+        "3": [
+          3
+        ]
+      }
+    }
+  },
+  {
+    "id": 17001,
+    "source": "t_device_main",
+    "type": "Scanner",
+    "driver": "ScannerStandardDriver",
+    "disabled": false,
+    "params": {
+      "connection": "SiemensPlcConnection",
+      "server": "S7 connection_19",
+      "readTag": "DB2.790,b,30",
+      "writeTag": "DB2.790,b,30",
+      "conveyor": 12003,
+      "trigger": 1,
+      "triggerT": 2,
+      "warehouse": 1
+    }
+  },
+  {
+    "id": 17002,
+    "source": "t_device_main",
+    "type": "Scanner",
+    "driver": "ScannerStandardDriver",
+    "disabled": false,
+    "params": {
+      "connection": "SiemensPlcConnection",
+      "server": "S7 connection_19",
+      "readTag": "DB2.820,b,30",
+      "writeTag": "DB2.820,b,30",
+      "conveyor": 12006,
+      "trigger": 1,
+      "triggerT": 2,
+      "warehouse": 1
+    }
+  },
+  {
+    "id": 19001,
+    "source": "t_device_main",
+    "type": "SafetyDoor",
+    "driver": "SafetyDoorStandardDriver",
+    "disabled": false,
+    "params": {
+      "connection": "SiemensPlcConnection",
+      "server": "S7 connection_20",
+      "readTag": "DB2.1000,b,11",
+      "writeTag": "DB1.1000,b,10"
+    }
+  },
+  {
+    "id": 19002,
+    "source": "t_device_main",
+    "type": "SafetyDoor",
+    "driver": "SafetyDoorStandardDriver",
+    "disabled": false,
+    "params": {
+      "connection": "SiemensPlcConnection",
+      "server": "S7 connection_20",
+      "readTag": "DB1.1000,b,11",
+      "writeTag": "DB1.1001,b,1"
+    }
+  },
+  {
+    "id": 19003,
+    "source": "t_device_main",
+    "type": "SafetyDoor",
+    "driver": "SafetyDoorStandardDriver",
+    "disabled": false,
+    "params": {
+      "connection": "SiemensPlcConnection",
+      "server": "S7 connection_20",
+      "readTag": "DB1.1000,b,11",
+      "writeTag": "DB1.1002,b,1"
+    }
+  },
+  {
+    "id": 19004,
+    "source": "t_device_main",
+    "type": "SafetyDoor",
+    "driver": "SafetyDoorStandardDriver",
+    "disabled": false,
+    "params": {
+      "connection": "SiemensPlcConnection",
+      "server": "S7 connection_20",
+      "readTag": "DB1.1000,b,11",
+      "writeTag": "DB1.1003,b,1"
+    }
+  },
+  {
+    "id": 1001,
+    "source": "wcs_device",
+    "type": "Vehicle",
+    "name": "1001-四向车",
+    "driver": "FourWayVehicleStandardDriver",
+    "disabled": false,
+    "params": {
+      "connection": "ModbusVehicalConnection",
+      "server": "RGV_1001",
+      "loadSensor": 1
+    }
+  },
+  {
+    "id": 1002,
+    "source": "wcs_device",
+    "type": "Vehicle",
+    "name": "1002-四向车",
+    "driver": "FourWayVehicleStandardDriver",
+    "disabled": false,
+    "params": {
+      "connection": "ModbusVehicalConnection",
+      "server": "RGV_1002",
+      "loadSensor": 1
+    }
+  },
+  {
+    "id": 1003,
+    "source": "wcs_device",
+    "type": "Vehicle",
+    "name": "1003-四向车",
+    "driver": "FourWayVehicleStandardDriver",
+    "disabled": false,
+    "params": {
+      "connection": "ModbusVehicalConnection",
+      "server": "RGV_1003",
+      "loadSensor": 1
+    }
+  },
+  {
+    "id": 1004,
+    "source": "wcs_device",
+    "type": "Vehicle",
+    "name": "1004-四向车",
+    "driver": "FourWayVehicleStandardDriver",
+    "disabled": false,
+    "params": {
+      "connection": "ModbusVehicalConnection",
+      "server": "RGV_1004",
+      "loadSensor": 1
+    }
+  },
+  {
+    "id": 1005,
+    "source": "wcs_device",
+    "type": "Vehicle",
+    "name": "1005-四向车",
+    "driver": "FourWayVehicleStandardDriver",
+    "disabled": false,
+    "params": {
+      "connection": "ModbusVehicalConnection",
+      "server": "RGV_1005",
+      "loadSensor": 1
+    }
+  },
+  {
+    "id": 1006,
+    "source": "wcs_device",
+    "type": "Vehicle",
+    "name": "1006-四向车",
+    "driver": "FourWayVehicleStandardDriver",
+    "disabled": false,
+    "params": {
+      "connection": "ModbusVehicalConnection",
+      "server": "RGV_1006",
+      "loadSensor": 1
+    }
+  },
+  {
+    "id": 4101,
+    "source": "wcs_device",
+    "type": "Laneway",
+    "name": "01-47-13",
+    "driver": "LanewayStandardDriver",
+    "disabled": false,
+    "params": {
+      "layer": 1
+    }
+  },
+  {
+    "id": 4102,
+    "source": "wcs_device",
+    "type": "Laneway",
+    "name": "02-47-13",
+    "driver": "LanewayStandardDriver",
+    "disabled": false,
+    "params": {
+      "layer": 2
+    }
+  },
+  {
+    "id": 4103,
+    "source": "wcs_device",
+    "type": "Laneway",
+    "name": "03-47-13",
+    "driver": "LanewayStandardDriver",
+    "disabled": false,
+    "params": {
+      "layer": 3
+    }
+  }
 ]
