@@ -1,4 +1,5 @@
 using Kean.Tools.RgvSimulatorGui.Protocol;
+using Kean.Tools.RgvSimulatorGui.Transport;
 using System;
 using System.Linq;
 using System.Threading;

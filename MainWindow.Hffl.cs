@@ -8,7 +8,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
-using Opc.Ua.Configuration;
+using Kean.Tools.RgvSimulatorGui.Protocol;
 using Button = System.Windows.Controls.Button;
 
 namespace Kean.Tools.RgvSimulatorGui
@@ -16,13 +16,19 @@ namespace Kean.Tools.RgvSimulatorGui
     /// <summary>
     /// OPC 四向车页（OPC UA 订阅协议，世仓 DB552/DB553 报文）。
     /// 和 Modbus 四向车页互不相干：各自的车、各自的服务器；只共用界面定时器和日志。
+    /// 车的行为在 Core（<see cref="ShicangRgv"/>），由 50 ms 全局时钟推进；界面只显示和手改。
     /// </summary>
     public partial class MainWindow
     {
         private readonly ObservableCollection<HfflCarVm> _hfflCars = new();
-        private readonly List<HfflRgv> _hfflDevices = new();   // 当前 OPC 服务器上的车（运行态）
-        private readonly Stopwatch _hfflClock = new();          // 两次推进之间的真实间隔（定时器会有抖动）
-        private HfflRgvOpcServer _hfflServer;
+        private readonly List<OpcDeviceHost<ShicangRgv>> _hfflDevices = new();   // 当前 OPC 服务器上的车（运行态）
+        private OpcUaFrameServer _hfflServer;
+
+        /// <summary>四向车 OPC 服务器的身份：应用 URI 不能和车命名空间同名（同名会把它顶到 ns=1），也不和输送线服务器重名</summary>
+        private static readonly OpcServerIdentity HfflIdentity = new("RGV 模拟器-四向车 OPC", "urn:kean:sim:hffl:server",
+            "RgvSimulatorGuiHfflRgv", "urn:kean:sim:hffl:rgv", "HfflRgv");
+
+        private static ProtocolTable ShicangTable => ProtocolCatalog.Current.ShicangRgv;
         private string _hfflEndpoint = "";
         private int _hfflSessions;
         private int _hfflStepMs = 1000, _hfflWorkMs = 1500;
@@ -43,20 +49,17 @@ namespace Kean.Tools.RgvSimulatorGui
             };
         }
 
-        /// <summary>一个界面周期：每台车推进一步，反馈帧变了就推给订阅方</summary>
+        /// <summary>一个界面周期：车由 Core 时钟推进，这里只刷新显示、同步心跳开关</summary>
         private void TickHffl()
         {
             if (_hfflServer == null)
             {
                 return;
             }
-            int elapsed = (int)Math.Clamp(_hfflClock.ElapsedMilliseconds, 0, 2000);
-            _hfflClock.Restart();
             bool heartbeat = HfflHeartToggle.IsChecked == true;
             foreach (var vm in _hfflCars)
             {
-                vm.Car.Tick(elapsed, _hfflStepMs, _hfflWorkMs, heartbeat);
-                _hfflServer.NodeManager?.PushReadValue(vm.Car);
+                vm.Car.Heartbeat = heartbeat;
                 vm.Refresh();
             }
         }
@@ -78,7 +81,7 @@ namespace Kean.Tools.RgvSimulatorGui
             }
             int sessions = _hfflServer.SessionCount;
             HfflNavStatus.Text = $"{_hfflCars.Count} 台 · {_hfflCars.Count(c => c.IsConnected)} 已订阅 · 会话 {sessions}";
-            HfflEndpointText.Text = $"运行中 · {_hfflEndpoint} · ns={_hfflServer.NodeManager?.RgvNamespaceIndex} · 会话 {sessions}";
+            HfflEndpointText.Text = $"运行中 · {_hfflEndpoint} · ns={_hfflServer.NodeManager?.DeviceNamespaceIndex} · 会话 {sessions}";
             if (sessions != _hfflSessions)
             {
                 int before = _hfflSessions;
@@ -123,42 +126,27 @@ namespace Kean.Tools.RgvSimulatorGui
             _hfflDevices.AddRange(cars);
 
             int port = Math.Clamp(ParseInt(HfflPortBox.Text, 49321), 1, 65535);
-            string pkiRoot = System.IO.Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RgvSimulatorGui", "pki");
-            var config = HfflRgvOpcServer.BuildConfiguration(port, pkiRoot);
             HfflStartBtn.IsEnabled = false;
-            if (!await TryStartHfflServerAsync(config, pkiRoot, port))
+            _hfflServer = await OpcUaFrameServer.StartAsync(HfflIdentity, port, _hfflDevices.Select(h => h.Endpoint), Log);
+            if (_hfflServer == null)
             {
+                StopHffl();
                 return;
             }
-            // RCS 把命名空间索引硬编码成 3，没落到 3 就重启一次再试（同输送线）
-            if (_hfflServer.NodeManager.RgvNamespaceIndex != 3)
+            ApplyHfflDurations(force: true);
+            foreach (var host in _hfflDevices)
             {
-                Log($"OPC 四向车：命名空间索引落在 ns={_hfflServer.NodeManager.RgvNamespaceIndex}（RCS 要 3），重启一次 OPC 服务器再试……");
-                try { _hfflServer.Stop(); } catch { }
-                _hfflServer = null;
-                if (!await TryStartHfflServerAsync(config, pkiRoot, port))
-                {
-                    return;
-                }
+                host.Attach(_hfflServer);
+                _hfflCars.Add(new HfflCarVm(host, Log));
             }
-
-            foreach (var car in _hfflDevices)
-            {
-                _hfflCars.Add(new HfflCarVm(car, Log, c => _hfflServer?.NodeManager?.PushReadValue(c),
-                    c => _hfflServer?.NodeManager?.SubscriberCount(c) ?? 0));
-                _hfflServer.NodeManager.PushReadValue(car);
-            }
-            ApplyHfflDurations();
-            _hfflClock.Restart();
-            int ns = _hfflServer.NodeManager.RgvNamespaceIndex;
+            int ns = _hfflServer.NodeManager.DeviceNamespaceIndex;
             _hfflEndpoint = $"opc.tcp://127.0.0.1:{port}";
             _hfflSessions = 0;
             var first = _hfflDevices[0];
             var last = _hfflDevices[^1];
-            Log($"OPC 四向车已启动：{_hfflEndpoint}，{_hfflDevices.Count} 台（{first.DeviceId}-{last.DeviceId}），命名空间索引 ns={ns}");
+            Log($"OPC 四向车已启动：{_hfflEndpoint}，{_hfflDevices.Count} 台（{first.Device}-{last.Device}），命名空间索引 ns={ns}");
             Log($"RCS 的 appsettings.json 要把 Connections:OpcUa 里 {first.Server} … {last.Server} 都指到 {_hfflEndpoint}（右上角「复制 appsettings」可直接拷）");
-            Log($"RCS 订阅：ns={ns};s={first.ReadNodeId}（{HfflRgv.FEEDBACK_LENGTH} 字节）；下发写：ns={ns};s={first.WriteNodeId}（{HfflRgv.COMMAND_LENGTH} 字节）");
+            Log($"RCS 订阅：ns={ns};s={first.ReadNodeId}（{first.FrameLength} 字节）；下发写：ns={ns};s={first.WriteNodeId}（{ShicangTable.Command.FrameBytes} 字节）");
             Log($"命名空间表：{_hfflServer.NodeManager.DescribeNamespaces()}");
             if (ns != 3)
             {
@@ -172,9 +160,9 @@ namespace Kean.Tools.RgvSimulatorGui
         }
 
         /// <summary>按界面参数建车；参数不对记日志返回 false</summary>
-        private bool TryBuildHfflCars(out List<HfflRgv> cars)
+        private bool TryBuildHfflCars(out List<OpcDeviceHost<ShicangRgv>> cars)
         {
-            cars = new List<HfflRgv>();
+            cars = new List<OpcDeviceHost<ShicangRgv>>();
             int startId = Math.Clamp(ParseInt(HfflStartIdBox.Text, 1001), 1, 65535);
             int count = Math.Clamp(ParseInt(HfflCountBox.Text, 13), 1, 50);
             int firstIndex = Math.Clamp(ParseInt(HfflServerIndexBox.Text, 1), 0, 99999);
@@ -195,7 +183,7 @@ namespace Kean.Tools.RgvSimulatorGui
             var positions = new List<(int Tier, int Bay, int Row)>();
             foreach (var part in (HfflPositionsBox.Text ?? "").Split(new[] { ',', '，', ';', ' ', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
             {
-                if (HfflRgv.TryParseCell(part, out int tier, out int bay, out int row))
+                if (ShicangRgv.TryParseCell(part, out int tier, out int bay, out int row))
                 {
                     positions.Add((tier, bay, row));
                 }
@@ -214,7 +202,7 @@ namespace Kean.Tools.RgvSimulatorGui
                 // 不够就沿最后一个位置往后顺延一列（真实货位不一定存在，RCS 会在日志里提示"当前车位置不存在"）
                 var (tier, bay, row) = positions[^1];
                 positions.Add((tier, bay + 1, row));
-                added.Add(HfflRgv.CellText(tier, bay + 1, row));
+                added.Add(ShicangRgv.CellText(tier, bay + 1, row));
             }
             if (added.Count > 0)
             {
@@ -224,88 +212,34 @@ namespace Kean.Tools.RgvSimulatorGui
             var nodeIds = new HashSet<string>();
             for (int i = 0; i < count; i++)
             {
-                var car = new HfflRgv(startId + i, $"{prefix}{firstIndex + i}", readTag, writeTag, Log)
+                var car = new ShicangRgv(startId + i, Log);
+                car.SetPosition(positions[i].Tier, positions[i].Bay, positions[i].Row);
+                var host = new OpcDeviceHost<ShicangRgv>(car.DeviceId, ShicangTable, car, $"{prefix}{firstIndex + i}", readTag, writeTag, SimClock.Shared, Log);
+                if (!nodeIds.Add(host.ReadNodeId) || !nodeIds.Add(host.WriteNodeId))
                 {
-                    Tier = positions[i].Tier,
-                    Bay = positions[i].Bay,
-                    Row = positions[i].Row
-                };
-                if (!nodeIds.Add(car.ReadNodeId) || !nodeIds.Add(car.WriteNodeId))
-                {
-                    Log($"OPC 四向车：车{car.DeviceId} 的节点和前面的车重复（{car.Server}），检查连接名前缀/起始序号");
+                    Log($"OPC 四向车：车{car.DeviceId} 的节点和前面的车重复（{host.Server}），检查连接名前缀/起始序号");
+                    host.Dispose();
+                    foreach (var built in cars)
+                    {
+                        built.Dispose();
+                    }
+                    cars.Clear();
                     return false;
                 }
-                cars.Add(car);
+                cars.Add(host);
             }
             return true;
-        }
-
-        /// <summary>起一次 OPC 服务器；失败时把日志和运行态收拾干净，返回 false（证书处理同输送线）</summary>
-        private async Task<bool> TryStartHfflServerAsync(Opc.Ua.ApplicationConfiguration config, string pkiRoot, int port)
-        {
-            try
-            {
-                var app = new ApplicationInstance
-                {
-                    ApplicationName = config.ApplicationName,
-                    ApplicationType = Opc.Ua.ApplicationType.Server,
-                    ApplicationConfiguration = config
-                };
-                if (!await app.CheckApplicationInstanceCertificate(false, 2048))
-                {
-                    Log("OPC 四向车：OPC 应用证书创建失败，未启动");
-                    StopHffl();
-                    return false;
-                }
-                if (config.ApplicationUri != HfflRgvOpcServer.ApplicationUriValue)
-                {
-                    Log($"OPC 四向车：证书里的应用 URI 是 {config.ApplicationUri}，与配置的 {HfflRgvOpcServer.ApplicationUriValue} 不一致，删掉旧证书重新生成");
-                    config.ApplicationUri = HfflRgvOpcServer.ApplicationUriValue;
-                    DeleteHfflCertificateFiles(pkiRoot);
-                    await app.CheckApplicationInstanceCertificate(false, 2048);
-                    config.ApplicationUri = HfflRgvOpcServer.ApplicationUriValue;
-                }
-                config.CertificateValidator.CertificateValidation += (_, args) => args.Accept = true;
-                _hfflServer = new HfflRgvOpcServer(_hfflDevices);
-                _hfflServer.Start(config);
-                _hfflServer.NodeManager.CommandReceived += OnHfflCommand;
-                return true;
-            }
-            catch (Exception ex)
-            {
-                string hint = ex.InnerException?.Message ?? "";
-                if (ex.InnerException?.InnerException != null)
-                {
-                    hint += " → " + ex.InnerException.InnerException.Message;
-                }
-                Log($"OPC 四向车服务器启动失败：{ex.Message}（端口 {port} 被占用？和输送线的 OPC 端口不能相同）" + (hint.Length > 0 ? $"，原因：{hint}" : ""));
-                StopHffl();
-                return false;
-            }
-        }
-
-        /// <summary>只删本页自己那套自签名证书（pki\own 下 RgvSimulatorGuiHfflRgv* 的文件），输送线的证书不动</summary>
-        private static void DeleteHfflCertificateFiles(string pkiRoot)
-        {
-            foreach (var dir in new[] { System.IO.Path.Combine(pkiRoot, "own", "certs"), System.IO.Path.Combine(pkiRoot, "own", "private") })
-            {
-                if (!System.IO.Directory.Exists(dir))
-                {
-                    continue;
-                }
-                foreach (var file in System.IO.Directory.GetFiles(dir, HfflRgvOpcServer.CertificateName + "*"))
-                {
-                    try { System.IO.File.Delete(file); } catch { }
-                }
-            }
         }
 
         private void StopHffl()
         {
             bool wasRunning = _hfflServer != null;
+            foreach (var host in _hfflDevices)
+            {
+                host.Dispose();
+            }
             if (_hfflServer != null)
             {
-                try { _hfflServer.NodeManager.CommandReceived -= OnHfflCommand; } catch { }
                 try { _hfflServer.Stop(); } catch { }
                 _hfflServer = null;
             }
@@ -322,25 +256,6 @@ namespace Kean.Tools.RgvSimulatorGui
 
         // ===== 命令 =====
 
-        /// <summary>RCS 往写节点写命令（OPC 服务器线程）：转回界面线程再处理，避免和定时器同时改车的状态</summary>
-        private void OnHfflCommand(HfflRgv car, byte[] frame)
-        {
-            var copy = (byte[])frame.Clone();
-            Dispatcher.BeginInvoke(new Action(() => HandleHfflCommand(car, copy)));
-        }
-
-        private void HandleHfflCommand(HfflRgv car, byte[] frame)
-        {
-            if (!_hfflDevices.Contains(car))
-            {
-                return;   // 服务器已停 / 已重启，旧车的命令丢掉
-            }
-            car.HandleCommand(frame);
-            _hfflServer?.NodeManager?.PushReadValue(car);   // 状态 1（接收）立即推，不等下一个周期
-            _hfflCars.FirstOrDefault(vm => vm.Car == car)?.Refresh();
-            RefreshHfflOpsTitle();
-        }
-
         /// <summary>选中车面板「手工下命令」：拼一帧和 RCS 一样的 110 字节，写进写区节点并按收到命令处理</summary>
         private void OnHfflSendClick(object sender, RoutedEventArgs e)
         {
@@ -353,56 +268,67 @@ namespace Kean.Tools.RgvSimulatorGui
             int type = (HfflCmdTypeBox.SelectedItem as ComboBoxItem)?.Tag is string tag && int.TryParse(tag, out var t) ? t : 1;
             var car = vm.Car;
             int tier = car.Tier, bay = car.Bay, row = car.Row;
-            if (type is 1 or 2 && !HfflRgv.TryParseCell(HfflCmdTargetBox.Text, out tier, out bay, out row))
+            if (type is 1 or 2 && !ShicangRgv.TryParseCell(HfflCmdTargetBox.Text, out tier, out bay, out row))
             {
                 Log("手工命令：终点要填「层-列-排」，例如 01-10-13");
                 return;
             }
             int id = _hfflManualId = _hfflManualId >= 65535 ? 60000 : _hfflManualId + 1;
-            var frame = HfflCommand.Build(id, type, id, car.Tier, car.Bay, car.Row, tier, bay, row);
-            _hfflServer.NodeManager.PushWriteValue(car, frame);
+            var frame = ShicangTable.Command.Encode(HfflCommand.Build(id, type, id, car.Tier, car.Bay, car.Row, tier, bay, row));
             Log($"[OPC车{car.DeviceId}] 手工下发（等同 RCS 写 DB552）：");
-            HandleHfflCommand(car, frame);
+            vm.Host.ManualCommand(frame);
+            vm.Refresh();
+            RefreshHfflOpsTitle();
         }
 
-        private void OnHfflActionClick(object sender, RoutedEventArgs e)
+        private void OnHfflActionClick(object sender, RoutedEventArgs e) =>
+            HfflAction(SelectedHfflCar, (sender as Button)?.Tag as string);
+
+        /// <summary>选中车面板上的按钮（界面点、控制口注入都走这里）</summary>
+        private void HfflAction(HfflCarVm vm, string tag)
         {
-            var vm = SelectedHfflCar;
             if (vm == null || _hfflServer == null)
             {
                 Log("先启动 OPC 四向车，并在表里选中一行");
                 return;
             }
             var car = vm.Car;
-            switch ((sender as Button)?.Tag as string)
+            var host = vm.Host;
+            switch (tag)
             {
                 case "checkfail":
-                    car.FailNextCheck = true;
+                    host.Update(c => c.FailNextCheck = true);
                     Log($"OPC车{car.DeviceId}：下一条命令将校验失败（状态 5）");
                     break;
                 case "execfail":
-                    car.FailNextExec = true;
+                    host.Update(c => c.FailNextExec = true);
                     Log($"OPC车{car.DeviceId}：下一条执行完的命令将报执行失败（状态 6）");
                     break;
                 case "abort":
-                    car.Abort();
+                    host.Update(c => c.Abort());
                     break;
                 case "fault":
-                    car.Normal = false;
-                    car.FaultCode1 |= 1;
+                    host.Update(c =>
+                    {
+                        c.Normal = false;
+                        c.FaultCode1 |= 1;
+                    });
                     Log($"OPC车{car.DeviceId} 置故障：工作状态位清 0（RCS 判为故障 30），故障码1 bit0 = 1（RCS 报警编号 1）");
                     break;
                 case "clear":
-                    car.Normal = true;
-                    car.FaultCode1 = 0;
-                    car.FaultCode2 = 0;
+                    host.Update(c =>
+                    {
+                        c.Normal = true;
+                        c.FaultCode1 = 0;
+                        c.FaultCode2 = 0;
+                    });
                     Log($"OPC车{car.DeviceId} 清故障：工作状态位置 1，故障码清零");
                     break;
                 case "showfeedback":
-                    HfflFrameBox.Text = string.Join(",", car.BuildFrame());
+                    HfflFrameBox.Text = string.Join(",", host.Read(_ => host.BuildFrame()));
                     return;
                 case "showcommand":
-                    HfflFrameBox.Text = car.LastCommandFrame is { Length: > 0 } frame ? string.Join(",", frame) : "";
+                    HfflFrameBox.Text = host.LastCommandFrame is { Length: > 0 } frame ? string.Join(",", frame) : "";
                     if (HfflFrameBox.Text.Length == 0)
                     {
                         Log($"OPC车{car.DeviceId} 还没收到过命令");
@@ -414,11 +340,12 @@ namespace Kean.Tools.RgvSimulatorGui
                         Log("反馈帧要填逗号分隔的十进制字节（0-255），可以先点「看反馈帧」再改");
                         return;
                     }
-                    car.LoadFrame(bytes);
+                    var padded = new byte[host.FrameLength];
+                    Array.Copy(bytes, padded, Math.Min(bytes.Length, padded.Length));
+                    host.Update(c => c.LoadFeedback(ShicangTable.Feedback.Decode(padded)));
                     Log($"OPC车{car.DeviceId} 反馈帧（DB553）手工改成 {bytes.Length} 字节：命令 #{car.CommandId} 状态 {car.CommandState}，位置 {car.Position}，托盘 {(car.Pallet ? 1 : 0)}，自动 {(car.Auto ? 1 : 0)}，正常 {(car.Normal ? 1 : 0)}");
                     break;
             }
-            _hfflServer.NodeManager.PushReadValue(car);
             vm.Refresh();
             RefreshHfflOpsTitle();
         }
@@ -467,29 +394,37 @@ namespace Kean.Tools.RgvSimulatorGui
 
         // ===== 时长 =====
 
-        private void OnHfflDurationCommit(object sender, RoutedEventArgs e) => ApplyHfflDurations();
+        private void OnHfflDurationCommit(object sender, RoutedEventArgs e) => ApplyHfflDurations(false);
 
         private void OnHfflDurationKeyDown(object sender, KeyEventArgs e)
         {
             if (e.Key == Key.Enter)
             {
-                ApplyHfflDurations();
+                ApplyHfflDurations(false);
             }
         }
 
-        private void ApplyHfflDurations()
+        private void ApplyHfflDurations(bool force)
         {
             int step = Math.Clamp(ParseInt(HfflStepBox.Text, 1000), 50, 60000);
             int work = Math.Clamp(ParseInt(HfflWorkBox.Text, 1500), 0, 60000);
             HfflStepBox.Text = step.ToString();
             HfflWorkBox.Text = work.ToString();
-            if (step == _hfflStepMs && work == _hfflWorkMs)
+            if (step == _hfflStepMs && work == _hfflWorkMs && !force)
             {
                 return;
             }
             _hfflStepMs = step;
             _hfflWorkMs = work;
-            if (_hfflServer != null)
+            foreach (var host in _hfflDevices)
+            {
+                host.Update(c =>
+                {
+                    c.StepMs = step;
+                    c.WorkMs = work;
+                });
+            }
+            if (_hfflServer != null && !force)
             {
                 Log($"OPC 四向车时长已生效：{step}ms/格，{work}ms/动作（换向、取放货、充电）");
             }

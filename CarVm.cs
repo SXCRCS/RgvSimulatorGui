@@ -5,18 +5,12 @@ using System.Net;
 namespace Kean.Tools.RgvSimulatorGui
 {
     /// <summary>
-    /// 一台模拟车的视图模型。
-    /// 约定：属性 setter = 用户改值 → 直接写从站寄存器；<see cref="Refresh"/> 只把寄存器读回来显示，不回写。
+    /// 一台模拟车（智世 RGV）的视图模型。
+    /// 约定：属性 setter = 用户改值 → 经设备宿主（加锁）改行为类的状态，马上刷进反馈寄存器；<see cref="Refresh"/> 只把行为类的状态读回来显示，不回写。
+    /// 车的行为在 Core（<see cref="ZhishiRgv"/>），由 50 ms 全局时钟推进。
     /// </summary>
     internal sealed class CarVm : INotifyPropertyChanged
     {
-        private const int R_WORK = ModbusTcpSlave.WORK, R_LOCATION = ModbusTcpSlave.LOCATION, R_BATTERY = ModbusTcpSlave.BATTERY,
-            R_WARN_TYPE = ModbusTcpSlave.WARN_TYPE, R_STATUS = ModbusTcpSlave.STATUS,
-            R_WARN_CODE = ModbusTcpSlave.WARN_CODE, R_CARGO = ModbusTcpSlave.CARGO_STATUS;
-
-        private const int BIT_MID = 0, BIT_LIFT = 1, BIT_TURN = 2, BIT_CHARGE_ON = 4, BIT_CHARGE_OK = 5, BIT_PALLET = 6;
-
-        private readonly RgvTrack _track;
         private readonly Action<string> _log;
         private readonly byte _unitId;
 
@@ -29,25 +23,28 @@ namespace Kean.Tools.RgvSimulatorGui
         private int _pendingWrites;
         private string _pendingLastWrite = "-";
 
-        public CarVm(int device, string ip, int port, byte unitId, ModbusTcpSlave slave, RgvTrack track, Action<string> log)
+        public CarVm(int device, string ip, int port, byte unitId, ModbusDeviceHost<ZhishiRgv> host, Action<string> log)
         {
             Device = device;
             _ip = ip;
             _port = port;
             _unitId = unitId;
-            _track = track;
             _log = log;
-            Slave = slave;
-            slave.Written += OnSlaveWritten;
-            _location = slave[R_LOCATION];
-            UpdateCellCode();
+            Host = host;
+            host.Slave.Written += OnSlaveWritten;
+            _location = Car.Location;
+            _cellCode = Car.CellText;
         }
 
         public event PropertyChangedEventHandler PropertyChanged;
 
         public int Device { get; }
 
-        public ModbusTcpSlave Slave { get; private set; }
+        public ModbusDeviceHost<ZhishiRgv> Host { get; }
+
+        public ZhishiRgv Car => Host.Behavior;
+
+        public ModbusTcpSlave Slave => Host.Slave;
 
         public string CellCode => _cellCode;
 
@@ -121,7 +118,7 @@ namespace Kean.Tools.RgvSimulatorGui
                 }
                 _location = value;
                 Raise(nameof(Location));
-                Slave[R_LOCATION] = (ushort)value;
+                Host.Update(c => c.SetLocation(value));
                 UpdateCellCode();
                 _log($"车{Device} 码值 → {value}");
             }
@@ -138,7 +135,7 @@ namespace Kean.Tools.RgvSimulatorGui
                 }
                 _work = value;
                 Raise(nameof(Work));
-                Slave[R_WORK] = (ushort)(value ? 1 : 0);
+                Host.Update(c => c.Work = value);
                 _log($"车{Device} work → {(value ? 1 : 0)}");
             }
         }
@@ -146,78 +143,67 @@ namespace Kean.Tools.RgvSimulatorGui
         public bool Middle
         {
             get => _middle;
-            set => SetStatusBit(ref _middle, value, nameof(Middle), BIT_MID);
+            set => SetBit(ref _middle, value, nameof(Middle), "中间位", (c, v) => c.Middle = v);
         }
 
         public bool Lift
         {
             get => _lift;
-            set => SetStatusBit(ref _lift, value, nameof(Lift), BIT_LIFT);
+            set => SetBit(ref _lift, value, nameof(Lift), "顶升位", (c, v) => c.Lift = v);
         }
 
         public bool Turn
         {
             get => _turn;
-            set => SetStatusBit(ref _turn, value, nameof(Turn), BIT_TURN);
+            set => SetBit(ref _turn, value, nameof(Turn), "换向位", (c, v) => c.Turn = v);
         }
 
         public bool ChargeOn
         {
             get => _chargeOn;
-            set => SetStatusBit(ref _chargeOn, value, nameof(ChargeOn), BIT_CHARGE_ON);
+            set => SetBit(ref _chargeOn, value, nameof(ChargeOn), "充电开关", (c, v) => c.ChargeOn = v);
         }
 
         public bool ChargeOk
         {
             get => _chargeOk;
-            set => SetStatusBit(ref _chargeOk, value, nameof(ChargeOk), BIT_CHARGE_OK);
+            set => SetBit(ref _chargeOk, value, nameof(ChargeOk), "充电正常", (c, v) => c.ChargeOk = v);
         }
 
         public bool Pallet
         {
             get => _pallet;
-            set
-            {
-                if (_pallet == value)
-                {
-                    return;
-                }
-                _pallet = value;
-                Raise(nameof(Pallet));
-                int cargo = Slave[R_CARGO];
-                Slave[R_CARGO] = (ushort)(value ? cargo | (1 << BIT_PALLET) : cargo & ~(1 << BIT_PALLET));
-                _log($"车{Device} 托盘检测 → {(value ? 1 : 0)}");
-            }
+            set => SetBit(ref _pallet, value, nameof(Pallet), "托盘检测", (c, v) => c.Pallet = v);
         }
 
         public int Battery
         {
             get => _battery;
-            set => SetRegister(ref _battery, value, nameof(Battery), R_BATTERY, "电量");
+            set => SetNumber(ref _battery, value, nameof(Battery), "电量", (c, v) => c.Battery = v);
         }
 
         public int WarnType
         {
             get => _warnType;
-            set => SetRegister(ref _warnType, value, nameof(WarnType), R_WARN_TYPE, "告警类型");
+            set => SetNumber(ref _warnType, value, nameof(WarnType), "告警类型", (c, v) => c.WarnType = v);
         }
 
         public int WarnCode
         {
             get => _warnCode;
-            set => SetRegister(ref _warnCode, value, nameof(WarnCode), R_WARN_CODE, "告警码");
+            set => SetNumber(ref _warnCode, value, nameof(WarnCode), "告警码", (c, v) => c.WarnCode = v);
         }
 
         public bool EmptyLift
         {
-            get => Slave.EmptyLift;
+            get => Car.EmptyLift;
             set
             {
-                if (Slave.EmptyLift == value)
+                if (Car.EmptyLift == value)
                 {
                     return;
                 }
-                Slave.EmptyLift = value;
+                Host.Update(c => c.EmptyLift = value);
                 Raise(nameof(EmptyLift));
                 _log($"车{Device} 空顶：{(value ? "开" : "关")}");
             }
@@ -225,14 +211,14 @@ namespace Kean.Tools.RgvSimulatorGui
 
         public bool ChargeNotConnected
         {
-            get => Slave.ChargeNotConnected;
+            get => Car.ChargeNotConnected;
             set
             {
-                if (Slave.ChargeNotConnected == value)
+                if (Car.ChargeNotConnected == value)
                 {
                     return;
                 }
-                Slave.ChargeNotConnected = value;
+                Host.Update(c => c.ChargeNotConnected = value);
                 Raise(nameof(ChargeNotConnected));
                 _log($"车{Device} 充电未打通：{(value ? "开" : "关")}");
             }
@@ -253,28 +239,28 @@ namespace Kean.Tools.RgvSimulatorGui
             }
         }
 
-        /// <summary>把从站寄存器读回来显示（只读回显，不回写）</summary>
+        /// <summary>把行为类的状态读回来显示（只读回显，不回写）</summary>
         public void Refresh()
         {
-            int work = Slave[R_WORK], location = Slave[R_LOCATION], status = Slave[R_STATUS],
-                cargo = Slave[R_CARGO], clients = Slave.ClientCount;
+            var s = Host.Read(c => (c.Work, c.Location, c.Middle, c.Lift, c.Turn, c.ChargeOn, c.ChargeOk, c.Pallet, c.Battery, c.WarnType, c.WarnCode));
+            int clients = Slave.ClientCount;
 
-            if (_location != location)
+            if (_location != s.Location)
             {
-                _location = location;
+                _location = s.Location;
                 Raise(nameof(Location));
                 UpdateCellCode();
             }
-            if (_work != (work == 1)) { _work = work == 1; Raise(nameof(Work)); }
-            if (_middle != Bit(status, BIT_MID)) { _middle = Bit(status, BIT_MID); Raise(nameof(Middle)); }
-            if (_lift != Bit(status, BIT_LIFT)) { _lift = Bit(status, BIT_LIFT); Raise(nameof(Lift)); }
-            if (_turn != Bit(status, BIT_TURN)) { _turn = Bit(status, BIT_TURN); Raise(nameof(Turn)); }
-            if (_chargeOn != Bit(status, BIT_CHARGE_ON)) { _chargeOn = Bit(status, BIT_CHARGE_ON); Raise(nameof(ChargeOn)); }
-            if (_chargeOk != Bit(status, BIT_CHARGE_OK)) { _chargeOk = Bit(status, BIT_CHARGE_OK); Raise(nameof(ChargeOk)); }
-            if (_pallet != Bit(cargo, BIT_PALLET)) { _pallet = Bit(cargo, BIT_PALLET); Raise(nameof(Pallet)); }
-            if (_battery != Slave[R_BATTERY]) { _battery = Slave[R_BATTERY]; Raise(nameof(Battery)); }
-            if (_warnType != Slave[R_WARN_TYPE]) { _warnType = Slave[R_WARN_TYPE]; Raise(nameof(WarnType)); Raise(nameof(HasFault)); }
-            if (_warnCode != Slave[R_WARN_CODE]) { _warnCode = Slave[R_WARN_CODE]; Raise(nameof(WarnCode)); Raise(nameof(HasFault)); }
+            if (_work != s.Work) { _work = s.Work; Raise(nameof(Work)); }
+            if (_middle != s.Middle) { _middle = s.Middle; Raise(nameof(Middle)); }
+            if (_lift != s.Lift) { _lift = s.Lift; Raise(nameof(Lift)); }
+            if (_turn != s.Turn) { _turn = s.Turn; Raise(nameof(Turn)); }
+            if (_chargeOn != s.ChargeOn) { _chargeOn = s.ChargeOn; Raise(nameof(ChargeOn)); }
+            if (_chargeOk != s.ChargeOk) { _chargeOk = s.ChargeOk; Raise(nameof(ChargeOk)); }
+            if (_pallet != s.Pallet) { _pallet = s.Pallet; Raise(nameof(Pallet)); }
+            if (_battery != s.Battery) { _battery = s.Battery; Raise(nameof(Battery)); }
+            if (_warnType != s.WarnType) { _warnType = s.WarnType; Raise(nameof(WarnType)); Raise(nameof(HasFault)); }
+            if (_warnCode != s.WarnCode) { _warnCode = s.WarnCode; Raise(nameof(WarnCode)); Raise(nameof(HasFault)); }
             if (_clients != clients)
             {
                 _clients = clients;
@@ -298,7 +284,7 @@ namespace Kean.Tools.RgvSimulatorGui
             }
         }
 
-        /// <summary>改了 IP/端口：给这台车重新绑定（保留码值等反馈值，原连接断开）</summary>
+        /// <summary>改了 IP/端口：给这台车重新绑定（寄存器、车的状态、报文追踪都跟着走，原连接断开）</summary>
         private void Rebind(string ip, int port)
         {
             if (!IPAddress.TryParse(ip, out var address))
@@ -314,17 +300,9 @@ namespace Kean.Tools.RgvSimulatorGui
             }
             var slave = new ModbusTcpSlave(port, _unitId, address)
             {
-                WorkDuration = old.WorkDuration,
-                StepDuration = old.StepDuration,
-                EmptyLift = old.EmptyLift,
-                ChargeNotConnected = old.ChargeNotConnected,
                 Mute = old.Mute,
                 SplitResponse = old.SplitResponse
             };
-            for (int addressIndex = 200; addressIndex <= 220; addressIndex++)
-            {
-                slave[addressIndex] = old[addressIndex];
-            }
             slave.AttachTrace(old.Tracer);   // 报文追踪跟着车走（同一个文件、接着比上一帧）
             try
             {
@@ -346,8 +324,8 @@ namespace Kean.Tools.RgvSimulatorGui
             }
 
             old.Written -= OnSlaveWritten;
+            Host.Attach(slave);
             slave.Written += OnSlaveWritten;
-            Slave = slave;
             _ip = ip;
             _port = port;
             Raise(nameof(Ip));
@@ -367,7 +345,7 @@ namespace Kean.Tools.RgvSimulatorGui
             _log($"[车{Device}] 写入 地址={address} 值=[{string.Join(", ", values)}]");
         }
 
-        private void SetStatusBit(ref bool field, bool value, string name, int bit)
+        private void SetBit(ref bool field, bool value, string name, string label, Action<ZhishiRgv, bool> apply)
         {
             if (field == value)
             {
@@ -375,12 +353,11 @@ namespace Kean.Tools.RgvSimulatorGui
             }
             field = value;
             Raise(name);
-            int status = Slave[R_STATUS];
-            Slave[R_STATUS] = (ushort)(value ? status | (1 << bit) : status & ~(1 << bit));
-            _log($"车{Device} {BitName(bit)} → {(value ? 1 : 0)}");
+            Host.Update(c => apply(c, value));
+            _log($"车{Device} {label} → {(value ? 1 : 0)}");
         }
 
-        private void SetRegister(ref int field, int value, string name, int address, string label)
+        private void SetNumber(ref int field, int value, string name, string label, Action<ZhishiRgv, int> apply)
         {
             if (value < 0 || value > 65535)
             {
@@ -395,13 +372,13 @@ namespace Kean.Tools.RgvSimulatorGui
             field = value;
             Raise(name);
             Raise(nameof(HasFault));
-            Slave[address] = (ushort)value;
+            Host.Update(c => apply(c, value));
             _log($"车{Device} {label} → {value}");
         }
 
         private void UpdateCellCode()
         {
-            var code = _track.TryGetCellCode(_location, out var cellCode) ? cellCode : "?";
+            var code = Host.Read(c => c.CellText);
             if (_cellCode == code)
             {
                 return;
@@ -409,18 +386,6 @@ namespace Kean.Tools.RgvSimulatorGui
             _cellCode = code;
             Raise(nameof(CellCode));
         }
-
-        private static bool Bit(int value, int bit) => (value >> bit & 1) == 1;
-
-        private static string BitName(int bit) => bit switch
-        {
-            BIT_MID => "中间位",
-            BIT_LIFT => "顶升位",
-            BIT_TURN => "换向位",
-            BIT_CHARGE_ON => "充电开关",
-            BIT_CHARGE_OK => "充电正常",
-            _ => $"bit{bit}"
-        };
 
         private void Raise(string name) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
     }

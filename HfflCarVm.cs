@@ -6,32 +6,30 @@ namespace Kean.Tools.RgvSimulatorGui
 {
     /// <summary>
     /// OPC 四向车一行的视图模型。
-    /// 约定同 <see cref="CarVm"/>：属性 setter = 用户改值 → 直接改车的反馈并推给订阅方；<see cref="Refresh"/> 只把车的当前值读回来显示。
-    /// 全部在界面线程上执行。
+    /// 约定同 <see cref="CarVm"/>：属性 setter = 用户改值 → 经设备宿主（加锁）改车的状态并推给订阅方；<see cref="Refresh"/> 只把车的当前值读回来显示。
+    /// 车由 Core 的 50 ms 时钟推进，界面线程只读和手改。
     /// </summary>
     internal sealed class HfflCarVm : INotifyPropertyChanged
     {
         private readonly Action<string> _log;
-        private readonly Action<HfflRgv> _push;
-        private readonly Func<HfflRgv, int> _subscribers;
         private readonly Dictionary<string, object> _shown = new();   // 上次通知过的值：没变就不通知（可编辑列不被 250ms 刷新顶掉）
         private int _subscriberCount;
 
-        public HfflCarVm(HfflRgv car, Action<string> log, Action<HfflRgv> push, Func<HfflRgv, int> subscribers)
+        public HfflCarVm(OpcDeviceHost<ShicangRgv> host, Action<string> log)
         {
-            Car = car;
+            Host = host;
             _log = log;
-            _push = push;
-            _subscribers = subscribers;
         }
 
         public event PropertyChangedEventHandler PropertyChanged;
 
-        public HfflRgv Car { get; }
+        public OpcDeviceHost<ShicangRgv> Host { get; }
+
+        public ShicangRgv Car => Host.Behavior;
 
         public int Device => Car.DeviceId;
 
-        public string Server => Car.Server;
+        public string Server => Host.Server;
 
         public bool IsConnected => _subscriberCount > 0;
 
@@ -45,7 +43,7 @@ namespace Kean.Tools.RgvSimulatorGui
 
         public int CommandId => Car.CommandId;
 
-        public string CommandText => HfflRgv.TypeText(Car.CommandType);
+        public string CommandText => ShicangRgv.TypeText(Car.CommandType);
 
         public int CommandState => Car.CommandState;
 
@@ -73,7 +71,7 @@ namespace Kean.Tools.RgvSimulatorGui
                     Raise(nameof(Position));
                     return;
                 }
-                if (!Car.TrySetPosition(value))
+                if (!Host.Read(c => c.TrySetPosition(value)))
                 {
                     _log($"OPC车{Device}：位置要填「层-列-排」，例如 01-03-13，这次没改");
                     Raise(nameof(Position));
@@ -98,7 +96,7 @@ namespace Kean.Tools.RgvSimulatorGui
                 {
                     return;
                 }
-                Car.Battery = value;
+                Host.Update(c => c.Battery = value);
                 Changed(nameof(Battery), $"电量 → {value}%");
             }
         }
@@ -112,7 +110,7 @@ namespace Kean.Tools.RgvSimulatorGui
                 {
                     return;
                 }
-                Car.Pallet = value;
+                Host.Update(c => c.Pallet = value);
                 Changed(nameof(Pallet), $"托盘 → {(value ? 1 : 0)}");
             }
         }
@@ -126,7 +124,7 @@ namespace Kean.Tools.RgvSimulatorGui
                 {
                     return;
                 }
-                Car.Charging = value;
+                Host.Update(c => c.Charging = value);
                 Changed(nameof(Charging), $"充电 → {(value ? 1 : 0)}");
             }
         }
@@ -140,7 +138,7 @@ namespace Kean.Tools.RgvSimulatorGui
                 {
                     return;
                 }
-                Car.TowardX = value;
+                Host.Update(c => c.TowardX = value);
                 Changed(nameof(TowardX), $"朝向 → {(value ? "X" : "Y")}（RCS 据此决定下次发直行还是先换向）");
             }
         }
@@ -154,7 +152,7 @@ namespace Kean.Tools.RgvSimulatorGui
                 {
                     return;
                 }
-                Car.Auto = value;
+                Host.Update(c => c.Auto = value);
                 Changed(nameof(Auto), value ? "切到自动" : "切到手动（RCS 不会再给它发命令）");
             }
         }
@@ -168,7 +166,7 @@ namespace Kean.Tools.RgvSimulatorGui
                 {
                     return;
                 }
-                Car.FaultCode1 = value;
+                Host.Update(c => c.FaultCode1 = value);
                 Changed(nameof(FaultCode1), $"故障码1 → {value}");
             }
         }
@@ -182,7 +180,7 @@ namespace Kean.Tools.RgvSimulatorGui
                 {
                     return;
                 }
-                Car.FaultCode2 = value;
+                Host.Update(c => c.FaultCode2 = value);
                 Changed(nameof(FaultCode2), $"故障码2 → {value}");
             }
         }
@@ -216,7 +214,7 @@ namespace Kean.Tools.RgvSimulatorGui
                 {
                     return;
                 }
-                Car.CallBack = value;
+                Host.Update(c => c.CallBack = value);
                 Changed(nameof(CallBack), $"回调中 → {(value ? 1 : 0)}{(value ? "（RCS 不会再给它发命令）" : "")}");
             }
         }
@@ -230,21 +228,21 @@ namespace Kean.Tools.RgvSimulatorGui
                 {
                     return;
                 }
-                Car.EStop = value;
+                Host.Update(c => c.EStop = value);
                 Changed(nameof(EStop), value ? "急停（正在执行的命令原地暂停）" : "解除急停，接着执行");
             }
         }
 
         /// <summary>反馈帧（PLC→WCS）的十进制字节，选中车面板上显示</summary>
-        public string FeedbackText => string.Join(",", Car.BuildFrame());
+        public string FeedbackText => string.Join(",", Host.Read(_ => Host.BuildFrame()));
 
         /// <summary>最近一帧命令（WCS→PLC）的十进制字节</summary>
-        public string CommandFrameText => Car.LastCommandFrame is { Length: > 0 } frame ? string.Join(",", frame) : "（还没收到命令）";
+        public string CommandFrameText => Host.LastCommandFrame is { Length: > 0 } frame ? string.Join(",", frame) : "（还没收到命令）";
 
         /// <summary>把车的当前值读回来显示（只通知变了的属性）</summary>
         public void Refresh()
         {
-            _subscriberCount = _subscribers?.Invoke(Car) ?? 0;
+            _subscriberCount = Host.SubscriberCount;
             Notify(nameof(IsConnected), IsConnected);
             Notify(nameof(ConnectionText), ConnectionText);
             Notify(nameof(HasFault), HasFault);
@@ -288,7 +286,7 @@ namespace Kean.Tools.RgvSimulatorGui
         private void Changed(string name, string message)
         {
             _log($"OPC车{Device} {message}");
-            _push?.Invoke(Car);
+            Host.Update(_ => { });   // 立即推给订阅方
             Refresh();
             Raise(name);
         }

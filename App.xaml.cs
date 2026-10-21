@@ -1,12 +1,16 @@
 using System;
+using System.IO;
 using System.Linq;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Windows;
 
 namespace Kean.Tools.RgvSimulatorGui
 {
     /// <summary>
-    /// 四向车 Modbus 模拟器的可视化外壳（WPF）：一屏起 N 台车，实时看/改反馈寄存器。
-    /// 协议层在同工程 Simulator 目录（ModbusTcpSlave / RgvTrack），本工程只做界面。
+    /// 四向车 / 提升机 / 输送线模拟器的可视化外壳（WPF）。
+    /// 协议、行为、传输、追踪在 Sim.Core（子目录 Sim.Core），本工程只做界面（提升机、输送线阶段 4 再迁进 Core）。
+    /// 命令行：--start 自动起车；--no-trace 关追踪；--scenario 文件 按用例 sim 段建设备；--control 端口 本机控制口（故障注入）。
     /// </summary>
     public partial class App : Application
     {
@@ -26,8 +30,38 @@ namespace Kean.Tools.RgvSimulatorGui
                 return;
             }
             Trace.MessageTrace.Enabled = e.Args?.Any(a => string.Equals(a, "--no-trace", StringComparison.OrdinalIgnoreCase)) != true;
-            bool autoStart = e.Args?.Any(a => string.Equals(a, "--start", StringComparison.OrdinalIgnoreCase)) == true;
-            new MainWindow(autoStart).Show();
+            var args = e.Args ?? Array.Empty<string>();
+            bool autoStart = args.Any(a => string.Equals(a, "--start", StringComparison.OrdinalIgnoreCase));
+            // yzc 不点界面也能用：--scenario 用例文件（取 sim 段）建设备，--control 端口开本机控制口做故障注入
+            JsonObject scenario = null;
+            string scenarioPath = Option(args, "--scenario");
+            if (scenarioPath != null)
+            {
+                try
+                {
+                    var node = JsonNode.Parse(File.ReadAllText(scenarioPath), documentOptions: new JsonDocumentOptions
+                    {
+                        CommentHandling = JsonCommentHandling.Skip,
+                        AllowTrailingCommas = true
+                    })?.AsObject();
+                    scenario = node?["sim"] as JsonObject ?? node;
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show($"--scenario 文件读不了：{scenarioPath}{Environment.NewLine}{ex.Message}", "RGV 模拟器", MessageBoxButton.OK, MessageBoxImage.Error);
+                    Shutdown(1);
+                    return;
+                }
+            }
+            int.TryParse(Option(args, "--control"), out int controlPort);
+            new MainWindow(autoStart) { Scenario = scenario, ControlPort = controlPort }.Show();
+        }
+
+        /// <summary>取 "--名字 值" 的值；没有返回 null</summary>
+        private static string Option(string[] args, string name)
+        {
+            int index = Array.FindIndex(args, a => string.Equals(a, name, StringComparison.OrdinalIgnoreCase));
+            return index >= 0 && index + 1 < args.Length ? args[index + 1] : null;
         }
     }
 }

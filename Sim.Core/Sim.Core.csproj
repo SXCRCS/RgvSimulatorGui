@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+	<!--
+	  模拟器核心（不依赖 WPF）：协议字段表、设备行为、时钟与设备宿主、传输层（Modbus TCP 从站 / OPC UA 服务器，只搬帧）、报文追踪。
+	  结构见 _Claude辅助\docs\模拟器标准化设计.md 第 3 节。
+	-->
+	<PropertyGroup>
+		<TargetFramework>net8.0</TargetFramework>
+		<AssemblyName>Sim.Core</AssemblyName>
+		<RootNamespace>Kean.Tools.RgvSimulatorGui</RootNamespace>
+	</PropertyGroup>
+
+	<ItemGroup>
+	  <!-- OPC UA 服务器（与 RCS 用的是同一套包） -->
+	  <PackageReference Include="OPCFoundation.NetStandard.Opc.Ua" Version="1.5.374.126" />
+	</ItemGroup>
+
+	<ItemGroup>
+	  <!-- 协议字段表等配置（在模拟器工程的 config 下），随 Core 复制到引用方的输出目录 config\ 下 -->
+	  <None Include="..\config\**\*.json" Link="config\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+	</ItemGroup>
+
+	<ItemGroup>
+	  <!-- 界面、双向对拍测试工程、回放工具（进程内跑 Core 时）要用 internal 的类型 -->
+	  <InternalsVisibleTo Include="RgvSimulatorGui" />
+	  <InternalsVisibleTo Include="SimFieldTests.CQ" />
+	  <InternalsVisibleTo Include="SimFieldTests.HF" />
+	</ItemGroup>
+
+</Project>

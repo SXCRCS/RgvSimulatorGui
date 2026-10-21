@@ -1,0 +1,324 @@
+using Kean.Tools.RgvSimulatorGui.Behaviors;
+using Kean.Tools.RgvSimulatorGui.Protocol;
+using Kean.Tools.RgvSimulatorGui.Trace;
+using Kean.Tools.RgvSimulatorGui.Transport;
+using System;
+using System.Collections.Concurrent;
+
+namespace Kean.Tools.RgvSimulatorGui.World
+{
+    /// <summary>
+    /// 设备宿主的公共部分：一把锁串起"收到写入、时钟推进、界面手改"三个入口，行为类只在锁里被调用；行为类的事件记进报文追踪。
+    /// </summary>
+    internal abstract class DeviceHost<TBehavior> : IDisposable where TBehavior : IDeviceBehavior
+    {
+        private readonly SimClock _clock;
+        private readonly Action<TimeSpan> _tick;
+
+        protected DeviceHost(int device, ProtocolTable table, TBehavior behavior, SimClock clock, Action<string> log)
+        {
+            Device = device;
+            Table = table;
+            Behavior = behavior;
+            Log = log ?? (_ => { });
+            _clock = clock;
+            _tick = Advance;
+            behavior.Raised += OnRaised;
+        }
+
+        public int Device { get; }
+
+        public ProtocolTable Table { get; }
+
+        public TBehavior Behavior { get; }
+
+        /// <summary>行为类的锁：行为类的状态只在这把锁里改</summary>
+        public object Gate { get; } = new();
+
+        protected Action<string> Log { get; }
+
+        /// <summary>挂到时钟上开始推进（传输层起来之后再调）</summary>
+        protected void StartClock() => _clock?.Add(_tick);
+
+        /// <summary>界面手改 / 故障注入：在锁里改行为类，马上把反馈刷出去</summary>
+        public void Update(Action<TBehavior> change)
+        {
+            lock (Gate)
+            {
+                change(Behavior);
+                Flush();
+            }
+        }
+
+        /// <summary>在锁里读行为类（读多个相关字段时用，保证是同一时刻的值）</summary>
+        public T Read<T>(Func<TBehavior, T> read)
+        {
+            lock (Gate)
+            {
+                return read(Behavior);
+            }
+        }
+
+        /// <summary>推进一次（时钟调；测试里不挂时钟，直接调它）</summary>
+        public void Advance(TimeSpan elapsed)
+        {
+            lock (Gate)
+            {
+                Behavior.Tick(elapsed);
+                AfterTick();
+                Flush();
+            }
+        }
+
+        /// <summary>推进之后、刷反馈之前（在锁里调）：OPC 宿主在这里处理排队的命令</summary>
+        protected virtual void AfterTick()
+        {
+        }
+
+        /// <summary>按行为类的 Fill 编反馈帧，交给传输层（在锁里调）</summary>
+        protected abstract void Flush();
+
+        private void OnRaised(string name, object arg)
+        {
+            // yzc 告警单独成一类事件（ev=warn），其余为 ev=event（arrive / leave / lift / lower …）
+            MessageTrace.Write(Device, name == "warn" ? "warn" : "event", w =>
+            {
+                if (name == "warn")
+                {
+                    w.WriteString("msg", arg?.ToString());
+                    return;
+                }
+                w.WriteString("name", name);
+                if (arg != null)
+                {
+                    w.WritePropertyName("arg");
+                    MessageTrace.WriteValue(w, arg is int i ? (long)i : arg);
+                }
+            });
+        }
+
+        public virtual void Dispose()
+        {
+            _clock?.Remove(_tick);
+            Behavior.Raised -= OnRaised;
+        }
+    }
+
+    /// <summary>
+    /// Modbus 设备宿主：从站（传输层）+ 字段表 + 行为类。
+    /// 写入覆盖触发字段（智世车是 update）时，解出整块命令交给行为类；行为类改了命令字段（受理后清 update）就写回命令区。
+    /// 每次推进后按 Fill 把反馈编进反馈区（没填的字段保持寄存器原值）。
+    /// </summary>
+    internal sealed class ModbusDeviceHost<TBehavior> : DeviceHost<TBehavior> where TBehavior : IDeviceBehavior
+    {
+        private readonly int _triggerRegister;
+
+        public ModbusDeviceHost(int device, ProtocolTable table, TBehavior behavior, ModbusTcpSlave slave, string triggerField, SimClock clock, Action<string> log)
+            : base(device, table, behavior, clock, log)
+        {
+            var trigger = table.Command.Find(triggerField) ?? throw new ProtocolException($"{table.Name} 的命令区没有触发字段 {triggerField}");
+            _triggerRegister = table.Command.Address + trigger.At;
+            Slave = slave;
+            slave.Written += OnWritten;
+            lock (Gate)
+            {
+                Flush();
+            }
+        }
+
+        public ModbusTcpSlave Slave { get; private set; }
+
+        /// <summary>开始监听并挂上时钟</summary>
+        public void Start()
+        {
+            Slave.Start();
+            StartClock();
+        }
+
+        /// <summary>换绑 IP / 端口：命令区、反馈区原样搬到新从站，追踪跟着走，旧从站由调用方释放</summary>
+        public void Attach(ModbusTcpSlave slave)
+        {
+            lock (Gate)
+            {
+                var old = Slave;
+                foreach (var layout in new[] { Table.Command, Table.Feedback })
+                {
+                    slave.WriteBlock(layout.Address, old.ReadBlock(layout.Address, layout.Count));
+                }
+                old.Written -= OnWritten;
+                slave.Written += OnWritten;
+                Slave = slave;
+            }
+        }
+
+        private void OnWritten(ushort address, ushort[] values)
+        {
+            // yzc 写入覆盖触发字段才交给行为类判定（FC06 / FC16 都算）
+            if (_triggerRegister < address || _triggerRegister >= address + values.Length)
+            {
+                return;
+            }
+            lock (Gate)
+            {
+                var layout = Table.Command;
+                var registers = Slave.ReadBlock(layout.Address, layout.Count);
+                var before = layout.Decode(registers);
+                var command = layout.Decode(registers);
+                Behavior.OnWrite(command);
+                var changed = new Fields();
+                foreach (var pair in command)
+                {
+                    if (!before.TryGetValue(pair.Key, out var old) || !Fields.Same(old, pair.Value))
+                    {
+                        changed[pair.Key] = pair.Value;
+                    }
+                }
+                if (changed.Count > 0)
+                {
+                    var frame = ProtocolTable.ToBytes(registers);
+                    layout.EncodeInto(frame, changed);
+                    Slave.WriteBlock(layout.Address, ProtocolTable.ToRegisters(frame));
+                }
+                Flush();
+            }
+        }
+
+        protected override void Flush()
+        {
+            var layout = Table.Feedback;
+            var fields = new Fields();
+            Behavior.Fill(fields);
+            var frame = ProtocolTable.ToBytes(Slave.ReadBlock(layout.Address, layout.Count));
+            layout.EncodeInto(frame, fields);
+            Slave.WriteBlock(layout.Address, ProtocolTable.ToRegisters(frame));
+        }
+
+        public override void Dispose()
+        {
+            base.Dispose();
+            Slave.Written -= OnWritten;
+        }
+    }
+
+    /// <summary>
+    /// OPC 设备宿主：一对字节串节点（读 = 反馈，写 = 命令）+ 字段表 + 行为类。
+    /// 每次写命令节点都解码后交给行为类判定（第 8 节第 1 条）；反馈帧真正变了才更新读节点（第 8 节第 2 条）。
+    /// </summary>
+    /// <remarks>
+    /// OPC 的写回调可能是在节点管理器的锁里调的：这里不能同步去拿行为类的锁再推读节点（时钟线程是先拿行为类的锁再推节点，会互相等）。
+    /// 所以写入先排队，由时钟线程在下一次推进里（锁内）交给行为类——和老模拟器"转回界面线程再处理"一样是异步的。
+    /// </remarks>
+    internal sealed class OpcDeviceHost<TBehavior> : DeviceHost<TBehavior> where TBehavior : IDeviceBehavior
+    {
+        private readonly DeviceTracer _tracer;
+        private readonly ConcurrentQueue<byte[]> _pending = new();
+        private OpcUaFrameServer _server;
+
+        public OpcDeviceHost(int device, ProtocolTable table, TBehavior behavior, string server, string readTag, string writeTag, SimClock clock, Action<string> log)
+            : base(device, table, behavior, clock, log)
+        {
+            Server = server;
+            ReadTag = readTag;
+            WriteTag = writeTag;
+            // 反馈帧长度跟读标签里的字节数走（DB553.0,b,84 → 84），不足字段表的长度按字段表
+            FrameLength = Math.Max(table.Feedback.FrameBytes, BytesOf(readTag));
+            _tracer = DeviceTracer.Create(device, table);
+            Endpoint = new OpcFrameEndpoint
+            {
+                ReadNodeId = ReadNodeId,
+                WriteNodeId = WriteNodeId,
+                ReadDescription = $"设备{device} PLC→WCS",
+                WriteDescription = $"设备{device} WCS→PLC",
+                WriteLength = BytesOf(writeTag),
+                Written = OnWritten
+            };
+            lock (Gate)
+            {
+                Endpoint.InitialRead = BuildFrame();
+            }
+            _tracer?.Feedback(Endpoint.InitialRead);
+        }
+
+        public string Server { get; }
+        public string ReadTag { get; }
+        public string WriteTag { get; }
+        public string ReadNodeId => $"{Server}.{ReadTag}";
+        public string WriteNodeId => $"{Server}.{WriteTag}";
+        public int FrameLength { get; }
+
+        /// <summary>登记到 OPC 服务器上的节点（启动服务器前交给它）</summary>
+        public OpcFrameEndpoint Endpoint { get; }
+
+        /// <summary>最近一次收到的命令帧</summary>
+        public byte[] LastCommandFrame { get; private set; }
+
+        /// <summary>服务器起来后挂上：推一次当前反馈，开始推进</summary>
+        public void Attach(OpcUaFrameServer server)
+        {
+            lock (Gate)
+            {
+                _server = server;
+                Flush();
+            }
+            StartClock();
+        }
+
+        public int SubscriberCount => _server?.NodeManager?.SubscriberCount(ReadNodeId) ?? 0;
+
+        /// <summary>界面上手工下命令：写到写节点上，并按收到命令处理（和 RCS 写进来的效果一致）</summary>
+        public void ManualCommand(byte[] frame)
+        {
+            _server?.NodeManager?.PushWrite(WriteNodeId, frame);
+            OnWritten(frame);
+        }
+
+        /// <summary>WCS 写了命令节点（OPC 服务器线程）：记追踪、排队，下一次推进时处理</summary>
+        private void OnWritten(byte[] frame)
+        {
+            _tracer?.Command(frame);
+            _pending.Enqueue(frame);
+        }
+
+        protected override void AfterTick()
+        {
+            // yzc 先推进再受理：受理当拍不计入"接收"保持时间，状态 1 至少保持 acceptHoldMs
+            while (_pending.TryDequeue(out var frame))
+            {
+                LastCommandFrame = frame;
+                Behavior.OnWrite(Table.Command.Decode(frame));
+            }
+        }
+
+        /// <summary>按当前状态编一帧反馈（在锁里调）</summary>
+        public byte[] BuildFrame()
+        {
+            var fields = new Fields();
+            Behavior.Fill(fields);
+            var frame = new byte[FrameLength];
+            Table.Feedback.EncodeInto(frame, fields);
+            return frame;
+        }
+
+        protected override void Flush()
+        {
+            var frame = BuildFrame();
+            if (_server?.NodeManager?.PushRead(ReadNodeId, frame) == true)
+            {
+                _tracer?.Feedback(frame);
+            }
+        }
+
+        /// <summary>标签里要的字节数（DB553.0,b,84 → 84），解析不出来按 10</summary>
+        public static int BytesOf(string tag)
+        {
+            var parts = (tag ?? "").Split(',');
+            return parts.Length > 0 && int.TryParse(parts[^1].Trim(), out var n) && n > 0 ? n : 10;
+        }
+
+        public override void Dispose()
+        {
+            base.Dispose();
+            Endpoint.Written = null;
+        }
+    }
+}

@@ -1,7 +1,7 @@
 ﻿using System;
 using System.Numerics;
 
-namespace Kean.Tools.RgvSimulatorGui
+namespace Kean.Tools.RgvSimulatorGui.World
 {
     /// <summary>
     /// 重庆四向车二维码轨道布局（数据来自 WCS_CELL：cell_code 为「层-列-行」）。

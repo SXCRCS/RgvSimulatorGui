@@ -6,7 +6,7 @@ namespace Kean.Tools.RgvSimulatorGui.Protocol
 {
     /// <summary>
     /// 模拟器用到的四份字段表（config/protocols/）。启动时加载并校验，任一份不通过就拒绝启动。
-    /// 每份表登记"行为类要用的字段"：现有行为（ModbusTcpSlave / HfflRgv / HoistBehavior / ConveyorFlow）读写的字段，表里缺了就报错。
+    /// 每份表登记"行为类要用的字段"：行为类（ZhishiRgv / ShicangRgv，以及阶段 4 前仍在界面工程里的 HoistBehavior / ConveyorFlow）读写的字段，表里缺了就报错。
     /// </summary>
     internal sealed class ProtocolCatalog
     {

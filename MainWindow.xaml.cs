@@ -29,7 +29,7 @@ namespace Kean.Tools.RgvSimulatorGui
         private readonly List<ConveyorDevice> _conveyorDevices = new();   // 当前 OPC 服务器上的设备（运行态）
         private List<ConveyorDevice> _importedConveyors;                  // 剪贴板导入的设备表；null = 按参数生成
         private ConveyorOpcServer _conveyorServer;
-        private readonly RgvTrack _track = new();
+        private readonly ICodeMap _map = new RgvTrackMap();   // 重庆码表（阶段 3 换成导入的地图）
         private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(250) };
         private readonly bool _autoStart;
         private int _appliedStep = 1000, _appliedWorkDur = 1500;
@@ -98,9 +98,11 @@ namespace Kean.Tools.RgvSimulatorGui
                     ? $"报文追踪：{Trace.MessageTrace.Folder}\\日期\\设备号.jsonl（字段表 {Protocol.ProtocolCatalog.Current?.Folder}）"
                     : "报文追踪已关闭（--no-trace）");
                 RefreshStatus();
+                _ = StartAutomationAsync();   // --control / --scenario（MainWindow.Control.cs）
             };
             Closing += (_, __) =>
             {
+                StopAutomation();
                 StopCars();
                 StopHffl();
                 StopHoists();
@@ -422,6 +424,7 @@ namespace Kean.Tools.RgvSimulatorGui
         {
             foreach (var car in _cars)
             {
+                car.Host.Dispose();
                 car.Slave.Dispose();
             }
             if (_cars.Count > 0)
@@ -435,22 +438,31 @@ namespace Kean.Tools.RgvSimulatorGui
         /// <summary>起一台车并加进表格；失败返回 null，已启动的车不受影响</summary>
         private CarVm AddCar(int device, IPAddress address, int port, byte unit, ushort location)
         {
-            var slave = NewSlave(port, unit, address);
-            slave[ModbusTcpSlave.LOCATION] = location;
-            slave[ModbusTcpSlave.BATTERY] = 900;
-            slave.AttachTrace(Trace.DeviceTracer.Create(device, Protocol.ProtocolCatalog.Current?.ZhishiRgv));
+            var table = Protocol.ProtocolCatalog.Current.ZhishiRgv;
+            var slave = new ModbusTcpSlave(port, unit, address);
+            slave.AttachTrace(Trace.DeviceTracer.Create(device, table));
+            var rgv = new ZhishiRgv(device, _map, Log)
+            {
+                StepMs = Math.Clamp(ParseInt(StepBox.Text, 1000), 10, 60000),
+                WorkMs = Math.Clamp(ParseInt(WorkDurBox.Text, 1500), 0, 60000),
+                BusyHoldMs = _carBusyHoldMs
+            };
+            rgv.SetLocation(location);
+            // yzc 智世车：写入覆盖 update 才交给行为类受理
+            var host = new ModbusDeviceHost<ZhishiRgv>(device, table, rgv, slave, "update", SimClock.Shared, Log);
             try
             {
-                slave.Start();
+                host.Start();
             }
             catch (Exception ex)
             {
                 Log($"车{device} 绑定 {address}:{port} 失败：{ex.Message}（端口被占用？）");
+                host.Dispose();
                 slave.Dispose();
                 return null;
             }
 
-            var car = new CarVm(device, address.ToString(), port, unit, slave, _track, Log);
+            var car = new CarVm(device, address.ToString(), port, unit, host, Log);
             _cars.Add(car);
             Log($"车{device} 已启动：{address}:{port} 站号 {unit} 码值 {location}（{car.CellCode}）");
             RefreshStatus();
@@ -499,6 +511,7 @@ namespace Kean.Tools.RgvSimulatorGui
             }
             int index = _cars.IndexOf(car);
             _cars.Remove(car);
+            car.Host.Dispose();
             car.Slave.Dispose();
             Log($"车{car.Device} 已移除，端口 {car.Port} 已释放");
             if (_cars.Count > 0)
@@ -507,12 +520,6 @@ namespace Kean.Tools.RgvSimulatorGui
             }
             RefreshStatus();
         }
-
-        private ModbusTcpSlave NewSlave(int port, byte unit, IPAddress address) => new(port, unit, address)
-        {
-            WorkDuration = Math.Clamp(ParseInt(WorkDurBox.Text, 1500), 0, 60000),
-            StepDuration = Math.Clamp(ParseInt(StepBox.Text, 1000), 10, 60000)
-        };
 
         // ===== 四向车：选中车操作 =====
 
@@ -546,7 +553,7 @@ namespace Kean.Tools.RgvSimulatorGui
                 Log("位置码值要填数字");
                 return;
             }
-            if (!_track.TryGetCellCode(value, out _))
+            if (!_map.TryLocate(value, 0, out _))
             {
                 Log($"码值 {value} 不在轨道表里（货位会显示为 ?），仍按要求写入");
             }
@@ -569,7 +576,13 @@ namespace Kean.Tools.RgvSimulatorGui
                 Log("先在车辆状态里选中一行");
                 return;
             }
-            switch ((sender as Button)?.Tag as string)
+            CarAction(car, (sender as Button)?.Tag as string);
+        }
+
+        /// <summary>选中车面板上的按钮（界面点、控制口注入都走这里）</summary>
+        private void CarAction(CarVm car, string tag)
+        {
+            switch (tag)
             {
                 case "work1":
                     car.Work = true;
@@ -631,8 +644,11 @@ namespace Kean.Tools.RgvSimulatorGui
             }
             foreach (var car in _cars)
             {
-                car.Slave.StepDuration = step;
-                car.Slave.WorkDuration = workDuration;
+                car.Host.Update(c =>
+                {
+                    c.StepMs = step;
+                    c.WorkMs = workDuration;
+                });
             }
             _appliedStep = step;
             _appliedWorkDur = workDuration;
@@ -909,10 +925,12 @@ namespace Kean.Tools.RgvSimulatorGui
             _ => $"类型 {type}"
         };
 
-        private void OnConveyorActionClick(object sender, RoutedEventArgs e)
+        private void OnConveyorActionClick(object sender, RoutedEventArgs e) =>
+            ConveyorAction(SelectedConveyor, (sender as Button)?.Tag as string);
+
+        /// <summary>选中输送线面板上的按钮（界面点、控制口注入都走这里）</summary>
+        private void ConveyorAction(ConveyorVm vm, string tag)
         {
-            string tag = (sender as Button)?.Tag as string;
-            var vm = SelectedConveyor;
             if (vm == null || _conveyorServer == null || !_conveyorDevices.Contains(vm.Device))
             {
                 Log("先启动输送线，并在表里选中一行");
@@ -1180,8 +1198,8 @@ namespace Kean.Tools.RgvSimulatorGui
             {
                 int port = firstPort + i;
                 int device = 13001 + i;
-                // 提升机不走四向车的任务模拟（RgvBehavior 会盯着地址 16 的 update），行为全在 HoistBehavior 里
-                var slave = new ModbusTcpSlave(port, unit, address) { RgvBehavior = false };
+                // 提升机的行为全在 HoistBehavior 里（阶段 4 迁成 Core 的行为类），从站只搬寄存器
+                var slave = new ModbusTcpSlave(port, unit, address);
                 slave.AttachTrace(Trace.DeviceTracer.Create(device, Protocol.ProtocolCatalog.Current?.ZhishiHoist));
                 try
                 {
@@ -1330,7 +1348,7 @@ namespace Kean.Tools.RgvSimulatorGui
             while (values.Count < count)
             {
                 int next = values[^1] + 1;
-                while (next <= ushort.MaxValue && !_track.TryGetCellCode(next, out _))
+                while (next <= ushort.MaxValue && !_map.TryLocate(next, 0, out _))
                 {
                     next++;
                 }
