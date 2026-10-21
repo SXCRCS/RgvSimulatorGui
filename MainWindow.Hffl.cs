@@ -189,7 +189,7 @@ namespace Kean.Tools.RgvSimulatorGui
                 var last = cars[^1];
                 Log($"OPC 四向车已启动（{label}）：{group.Endpoint}，{cars.Count} 台（{first.Device}-{last.Device}），命名空间索引 ns={ns}");
                 Log($"RCS 的 appsettings.json 要把 Connections:OpcUa 里 {first.Server} … {last.Server} 都指到 {group.Endpoint}（右上角「复制 appsettings」可直接拷）");
-                Log($"RCS 订阅：ns={ns};s={first.ReadNodeId}（{first.FrameLength} 字节）；下发写：ns={ns};s={first.WriteNodeId}（{ShicangTable.Command.FrameBytes} 字节）");
+                Log($"RCS 订阅：ns={ns};s={first.ReadNodeId}（{first.FrameLength} 字节）；下发写：ns={ns};s={first.WriteNodeId}（{first.Table.Command.FrameBytes} 字节，字段表 {first.Table.Name}）");
             }
             if (passives.Count > 0)
             {
@@ -323,7 +323,7 @@ namespace Kean.Tools.RgvSimulatorGui
                 return;
             }
             int id = _hfflManualId = _hfflManualId >= 65535 ? 60000 : _hfflManualId + 1;
-            var frame = ShicangTable.Command.Encode(HfflCommand.Build(id, type, id, car.Tier, car.Bay, car.Row, tier, bay, row));
+            var frame = vm.Host.Table.Command.Encode(HfflCommand.Build(id, type, id, car.Tier, car.Bay, car.Row, tier, bay, row));
             Log($"[OPC车{car.DeviceId}] 手工下发（等同 RCS 写 DB552）：");
             vm.Host.ManualCommand(frame);
             vm.Refresh();
@@ -391,7 +391,7 @@ namespace Kean.Tools.RgvSimulatorGui
                     }
                     var padded = new byte[host.FrameLength];
                     Array.Copy(bytes, padded, Math.Min(bytes.Length, padded.Length));
-                    host.Update(c => c.LoadFeedback(ShicangTable.Feedback.Decode(padded)));
+                    host.Update(c => c.LoadFeedback(host.Table.Feedback.Decode(padded)));
                     Log($"OPC车{car.DeviceId} 反馈帧（DB553）手工改成 {bytes.Length} 字节：命令 #{car.CommandId} 状态 {car.CommandState}，位置 {car.Position}，托盘 {(car.Pallet ? 1 : 0)}，自动 {(car.Auto ? 1 : 0)}，正常 {(car.Normal ? 1 : 0)}");
                     break;
             }

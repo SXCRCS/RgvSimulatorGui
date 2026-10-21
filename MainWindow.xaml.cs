@@ -461,7 +461,7 @@ namespace Kean.Tools.RgvSimulatorGui
         /// 起一台车并加进表格；失败返回 null，已启动的车不受影响。
         /// project：用它的地图和交互层；manual = 界面参数框 / --scenario 建的（时长取参数框），否则按 project.json 的 params
         /// </summary>
-        private CarVm AddCar(int device, IPAddress address, int port, byte unit, ushort location, SimProject project, bool manual)
+        private CarVm AddCar(int device, IPAddress address, int port, byte unit, ushort location, SimProject project, bool manual, Protocol.ProtocolTable table = null)
         {
             var map = project?.Map;
             // yzc 车的初始位置不在货位地图上：这台车拒绝启动
@@ -470,7 +470,7 @@ namespace Kean.Tools.RgvSimulatorGui
                 Log($"车{device} 初始码值 {location} 不在货位地图上，拒绝启动");
                 return null;
             }
-            var table = Protocol.ProtocolCatalog.Current.ZhishiRgv;
+            table ??= Protocol.ProtocolCatalog.Current.ZhishiRgv;
             var slave = new ModbusTcpSlave(port, unit, address);
             slave.AttachTrace(Trace.DeviceTracer.Create(device, table, project?.Name));
             var parameters = manual ? null : project.ParamsOf("ZhishiRgv");
@@ -741,7 +741,8 @@ namespace Kean.Tools.RgvSimulatorGui
                 ReadTag = t.ReadTag,
                 WriteTag = t.WriteTag,
                 Next = t.Next,
-                RunMs = runMs
+                RunMs = runMs,
+                Table = t.Table ?? Protocol.ProtocolCatalog.Current.PlcConveyor
             }));
 
             string pkiRoot = System.IO.Path.Combine(
@@ -920,20 +921,22 @@ namespace Kean.Tools.RgvSimulatorGui
             device.LastWrite = string.Join(",", frame);
             device.LastWrittenBytes = (byte[])frame.Clone();
             group.Server?.NodeManager?.PushWriteValue(device);   // 手工改的写区也要反映到节点上
-            if (frame.Length == 0 || frame[0] == 2)
+            // yzc 按字段表解命令（缺省 plc-conveyor-10b，口径见 ConveyorAbstractDriver.EncodeOutput）：标志位 2 = 应答
+            var layout = (device.Table ?? Protocol.ProtocolCatalog.Current.PlcConveyor).Command;
+            var command = layout.Decode(Pad(frame, layout.FrameBytes));
+            if (frame.Length == 0 || command.Int("header") == 2)
             {
                 HandleConveyorAck(group, device);
                 return;
             }
-            if (frame.Length < 8)
+            if (frame.Length < layout.FrameBytes - 2)
             {
-                Log($"[输送线{device.DeviceId}] 报文只有 {frame.Length} 字节（应为 10），忽略：{device.LastWrite}");
+                Log($"[输送线{device.DeviceId}] 报文只有 {frame.Length} 字节（应为 {layout.FrameBytes}），忽略：{device.LastWrite}");
                 return;
             }
-            // 报文口径见 ConveyorAbstractDriver.EncodeOutput：目标设备是 4 字节大端（data[4] 是高字节）
-            int type = frame[1];
-            int instruction = (frame[2] << 8) | frame[3];   // 指令号大端（data[2] 是高字节），和 RCS 的取法一致
-            int destination = (frame[4] << 24) | (frame[5] << 16) | (frame[6] << 8) | frame[7];
+            int type = (int)command.Int("type");
+            int instruction = (int)command.Int("number");
+            int destination = (int)command.Int("destination");
             string rejected = null;
             line.Update(device, () => rejected = device.Start(type, instruction, destination));
             if (rejected != null)
@@ -1247,10 +1250,10 @@ namespace Kean.Tools.RgvSimulatorGui
         }
 
         /// <summary>起一台提升机并加进表格；失败返回 false（原因写日志）</summary>
-        private bool AddHoist(int device, IPAddress address, int port, byte unit, int layers, int startLayer, SimProject project, bool manual)
+        private bool AddHoist(int device, IPAddress address, int port, byte unit, int layers, int startLayer, SimProject project, bool manual, Protocol.ProtocolTable table = null)
         {
             // 提升机行为在 Core（ZhishiHoist，250 ms PLC 扫描），挂在 50 ms 时钟上；从站只搬寄存器
-            var table = Protocol.ProtocolCatalog.Current.ZhishiHoist;
+            table ??= Protocol.ProtocolCatalog.Current.ZhishiHoist;
             var slave = new ModbusTcpSlave(port, unit, address);
             slave.AttachTrace(Trace.DeviceTracer.Create(device, table, project?.Name));
             var behavior = new ZhishiHoist(device, layers, startLayer, Log) { LifeCountEnabled = HoistLifeToggle.IsChecked == true };

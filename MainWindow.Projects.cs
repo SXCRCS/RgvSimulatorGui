@@ -127,14 +127,14 @@ namespace Kean.Tools.RgvSimulatorGui
                 {
                     if (TryPort(project, device, out int port) && NextCell(project, device.Id, usedCells, ref cursor) is { } cell)
                     {
-                        AddCar(device.Id, address, port, UnitOf(device), (ushort)cell.Code, project, manual: false);
+                        AddCar(device.Id, address, port, UnitOf(device), (ushort)cell.Code, project, manual: false, TableOf(device));
                     }
                 }
                 foreach (var device in devices.Where(d => d.Behavior == "ZhishiHoist"))
                 {
                     if (TryPort(project, device, out int port))
                     {
-                        AddHoist(device.Id, address, port, UnitOf(device), project.Map?.Tiers.DefaultIfEmpty(1).Max() ?? 1, 1, project, manual: false);
+                        AddHoist(device.Id, address, port, UnitOf(device), project.Map?.Tiers.DefaultIfEmpty(1).Max() ?? 1, 1, project, manual: false, TableOf(device));
                     }
                 }
                 if (devices.Any(d => d.Behavior == "ZhishiHoist"))
@@ -155,7 +155,8 @@ namespace Kean.Tools.RgvSimulatorGui
                             DeviceId = d.Id,
                             Server = d.Server,
                             ReadTag = (string)d.Params["readTag"],
-                            WriteTag = (string)d.Params["writeTag"]
+                            WriteTag = (string)d.Params["writeTag"],
+                            Table = TableOf(d)
                         }).ToList();
                         int runMs = Math.Clamp(ParamInt(project.ParamsOf("PlcConveyor"), "runMs", ConveyorRunMs()), 250, 60000);
                         var extra = passives.SelectMany(p => p.Endpoints).ToList();
@@ -185,7 +186,7 @@ namespace Kean.Tools.RgvSimulatorGui
                             BufferHoldMs = ParamInt(parameters, "bufferHoldMs", 500)
                         };
                         car.SetPosition(cell.Tier, cell.Bay, cell.Row);
-                        cars.Add(new OpcDeviceHost<ShicangRgv>(device.Id, ShicangTable, car, device.Server,
+                        cars.Add(new OpcDeviceHost<ShicangRgv>(device.Id, TableOf(device) ?? ShicangTable, car, device.Server,
                             (string)device.Params["readTag"], (string)device.Params["writeTag"], SimClock.Shared, Log, project.Name));
                     }
                     await StartOpcGroupAsync(project, project.Name, port.Key, cars, passives);
@@ -204,6 +205,9 @@ namespace Kean.Tools.RgvSimulatorGui
             }
             RefreshStatus();
         }
+
+        /// <summary>设备用的字段表：project.json behaviors 里的 protocol（加载时已校验过）；没写用行为类的缺省表</summary>
+        private static ProtocolTable TableOf(ProjectDevice device) => ProtocolCatalog.Current?.Find(device.Protocol);
 
         /// <summary>设备的监听端口（appsettings 的 Connections 段）；取不到记日志返回 false</summary>
         private bool TryPort(SimProject project, ProjectDevice device, out int port)

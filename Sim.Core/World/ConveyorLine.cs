@@ -106,7 +106,7 @@ namespace Kean.Tools.RgvSimulatorGui.World
 
             int IDeviceHandle.Device => Device.DeviceId;
 
-            public string TraceFile => Device.Tracer?.File ?? MessageTrace.FileName(Device.Project, Protocol.ProtocolCatalog.PlcConveyorName, Device.DeviceId);
+            public string TraceFile => Device.Tracer?.File ?? MessageTrace.FileName(Device.Project, Device.Table?.Name ?? Protocol.ProtocolCatalog.PlcConveyorName, Device.DeviceId);
 
             public DeviceKind Kind => DeviceKind.Conveyor;
 

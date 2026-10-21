@@ -75,7 +75,7 @@ namespace Kean.Tools.RgvSimulatorGui
                     // yzc 只有 10 字节报文的输送线按字段表追踪；扫描器、安全门等报文长度不同，阶段 2 以后按被动设备处理
                     if (device.Tracer == null && device.FrameLength == 10)
                     {
-                        device.Tracer = Trace.DeviceTracer.Create(device.DeviceId, Protocol.ProtocolCatalog.Current?.PlcConveyor, device.Project);
+                        device.Tracer = Trace.DeviceTracer.Create(device.DeviceId, device.Table ?? Protocol.ProtocolCatalog.Current?.PlcConveyor, device.Project);
                     }
                 }
                 var readIds = _devices.Select(d => d.ReadNodeId).Distinct().ToList();

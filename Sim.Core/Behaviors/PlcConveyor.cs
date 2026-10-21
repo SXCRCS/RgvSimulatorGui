@@ -38,6 +38,7 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
 
         public int DeviceId;
         public string Project;                   // 归属项目（追踪文件名用）；null = 手工建的
+        public Protocol.ProtocolTable Table;     // 字段表（project.json 的 protocol）；null = 按 plc-conveyor-10b 的固定偏移
         public string Server = "S7 connection_20";
         public string ReadTag = "DB2.0,b,10";
         public string WriteTag = "DB1.0,b,10";
@@ -122,6 +123,13 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
         /// <summary>按 RCS 的取法编反馈帧（长度按读标签）</summary>
         public byte[] BuildFrame()
         {
+            if (Table != null)
+            {
+                // yzc 按字段表编反馈帧（plc-conveyor-10b 与下面的固定偏移逐字节一致，阶段 1 已对拍）
+                var encoded = new byte[Math.Max(Table.Feedback.FrameBytes, FrameLength)];
+                Table.Feedback.EncodeInto(encoded, FeedbackFields());
+                return encoded;
+            }
             var frame = new byte[Math.Max(10, FrameLength)];
             frame[1] = State;
             frame[2] = (byte)(Instruction >> 8);

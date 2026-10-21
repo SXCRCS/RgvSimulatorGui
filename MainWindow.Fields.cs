@@ -153,9 +153,9 @@ namespace Kean.Tools.RgvSimulatorGui
                     list.Add(new FieldSource
                     {
                         Label = $"{conveyor.Project} · 输送线 {conveyor.DeviceId}",
-                        Table = catalog.PlcConveyor,
+                        Table = device.Table ?? catalog.PlcConveyor,
                         Read = () => line.Read(() => (device.FeedbackFields(),
-                            device.LastWrittenBytes is { Length: > 0 } bytes ? catalog.PlcConveyor.Command.Decode(bytes) : null)),
+                            device.LastWrittenBytes is { Length: > 0 } bytes ? (device.Table ?? catalog.PlcConveyor).Command.Decode(Pad(bytes, (device.Table ?? catalog.PlcConveyor).Command.FrameBytes)) : null)),
                         Editable = device.EditableFields,
                         Set = (field, value) =>
                         {
@@ -179,6 +179,18 @@ namespace Kean.Tools.RgvSimulatorGui
                 });
                 return (fields, null);
             }
+        }
+
+        /// <summary>不足字段表长度的帧补 0（短帧也能按字段表解）</summary>
+        private static byte[] Pad(byte[] frame, int length)
+        {
+            if (frame.Length >= length)
+            {
+                return frame;
+            }
+            var padded = new byte[length];
+            Array.Copy(frame, padded, frame.Length);
+            return padded;
         }
 
         private string SetField<T>(DeviceHost<T> host, T behavior, string field, long value) where T : IDeviceBehavior, IFieldEditable

@@ -139,6 +139,7 @@ namespace Kean.Tools.RgvSimulatorGui.World
             // 设备清单 + 行为匹配 + 监听端点
             var devices = LoadDevices(devicesPath);
             var behaviors = (root["behaviors"] as JsonArray)?.OfType<JsonObject>().ToList() ?? new List<JsonObject>();
+            CheckBehaviors(behaviors);
             Devices = devices.Select(d => Match(d, behaviors, connections)).ToList();
 
             // 货位地图（提升机车位缺层按 devices.json 里的提升机查）
@@ -403,7 +404,7 @@ namespace Kean.Tools.RgvSimulatorGui.World
                     }, (string)m.Value)))
                 {
                     behavior = (string)rule["behavior"];
-                    protocol = (string)rule["protocol"];
+                    protocol = (string)rule["protocol"] ?? Protocol.ProtocolCatalog.DefaultFor(behavior);
                     break;
                 }
             }
@@ -420,6 +421,40 @@ namespace Kean.Tools.RgvSimulatorGui.World
                 }
             }
             return new ProjectDevice(device.Id, device.Type, connection, server, behavior, protocol, endpoint, device.Params);
+        }
+
+        /// <summary>
+        /// behaviors 每一条：行为类要认识；protocol 指的字段表要在 config/protocols 下、传输方式对、行为类要的字段都有
+        /// （没写 protocol 用该行为类的缺省表）。不对就拒绝启动
+        /// </summary>
+        private void CheckBehaviors(List<JsonObject> behaviors)
+        {
+            var catalog = Protocol.ProtocolCatalog.Current;
+            for (int i = 0; i < behaviors.Count; i++)
+            {
+                string behavior = (string)behaviors[i]["behavior"];
+                string protocol = (string)behaviors[i]["protocol"];
+                string where = $"behaviors 第 {i + 1} 条";
+                if (!Protocol.ProtocolCatalog.BehaviorNames.Contains(behavior ?? "", StringComparer.OrdinalIgnoreCase))
+                {
+                    Errors.Add($"{where}：行为类「{behavior}」不认识（可用：{string.Join("、", Protocol.ProtocolCatalog.BehaviorNames)}）");
+                    continue;
+                }
+                if (catalog == null || string.Equals(behavior, Protocol.ProtocolCatalog.PassiveName, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+                protocol ??= Protocol.ProtocolCatalog.DefaultFor(behavior);
+                // yzc 同一类设备换报文布局：加一份字段表、protocol 指过去即可；字段表缺行为类要的字段或传输方式不对，拒绝启动
+                if (catalog.Find(protocol) is not { } table)
+                {
+                    Errors.Add($"{where}：字段表「{protocol}」不存在（{catalog.Folder} 下没有 {protocol}.json）");
+                }
+                else if (Protocol.ProtocolCatalog.Check(behavior, table) is string problem)
+                {
+                    Errors.Add($"{where}：字段表「{protocol}」不能给 {behavior} 用：{problem}");
+                }
+            }
         }
 
         private void LoadDocks(JsonArray docks)
