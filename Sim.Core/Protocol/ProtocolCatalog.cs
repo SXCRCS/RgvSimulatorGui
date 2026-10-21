@@ -43,6 +43,9 @@ namespace Kean.Tools.RgvSimulatorGui.Protocol
         /// <summary>不用字段表的行为类（字节数取标签）</summary>
         public const string PassiveName = "Passive";
 
+        /// <summary>通用握手型（行为由 config/behaviors/{spec}.json 描述，字段表也由它指定）</summary>
+        public const string HandshakeName = "Handshake";
+
         private readonly Dictionary<string, ProtocolTable> _tables = new(StringComparer.OrdinalIgnoreCase);
 
         private ProtocolCatalog()
@@ -53,7 +56,7 @@ namespace Kean.Tools.RgvSimulatorGui.Protocol
         public static ProtocolCatalog Current { get; set; }
 
         /// <summary>认识的行为类名（含 Passive）</summary>
-        public static IEnumerable<string> BehaviorNames => Behaviors.Keys.Append(PassiveName);
+        public static IEnumerable<string> BehaviorNames => Behaviors.Keys.Append(PassiveName).Append(HandshakeName);
 
         public string Folder { get; private set; }
         public ProtocolTable ZhishiRgv => Find(ZhishiRgvName);

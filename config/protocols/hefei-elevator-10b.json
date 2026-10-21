@@ -1,0 +1,25 @@
+// 合肥 PLC 提升机 10 字节报文，OPC UA，ns=3;s={server}.{tag}。口径：合肥 ElevatorAbstractDriver.EncodeOutput / DecodeInput
+{
+  "name": "hefei-elevator-10b",
+  "transport": "opcua",
+  "byteOrder": "big",
+  "command":  { "node": "{server}.{writeTag}", "length": 10 },
+  "feedback": { "node": "{server}.{readTag}",  "length": 10 },
+  "commandFields": [
+    { "name": "header",      "at": 0, "type": "u8",  "note": "标志位：1 下达 2 应答 4 复位 5 送货下达（类型 3 时 RCS 改写成 5） 6 出提升机解锁" },
+    { "name": "type",        "at": 1, "type": "u8",  "note": "指令类型 % 10：2 取货 1502、3 送货 1503、5 换层 1505" },
+    { "name": "number",      "at": 2, "type": "u16", "note": "指令号" },
+    { "name": "destination", "at": 4, "type": "u32", "note": "目标设备（该层对接的输送线号，见提升机参数 conveyor1..5）" }
+  ],
+  "feedbackFields": [
+    { "name": "flag",          "at": 0, "type": "u8" },
+    { "name": "state",         "at": 1, "type": "u8",  "note": "0 空闲 1 运行 2 完成 30 及以上故障" },
+    { "name": "instruction",   "at": 2, "type": "u16" },
+    { "name": "layer",         "at": 4, "type": "u8",  "note": "层信息" },
+    { "name": "positionlayer", "at": 7, "type": "u8",  "note": "实际位置层（RCS 进出车时要等于任务层）" },
+    { "name": "hasCargo",      "at": 8, "type": "bit", "bit": 0, "note": "开关状态 bit0：有货（RCS Loaded）" },
+    { "name": "atLayer",       "at": 8, "type": "bit", "bit": 1, "note": "bit1：楼层到位" },
+    { "name": "allowIn",       "at": 8, "type": "bit", "bit": 2, "note": "bit2：允许四向车进入" },
+    { "name": "allowOut",      "at": 8, "type": "bit", "bit": 3, "note": "bit3：允许四向车离开" }
+  ]
+}

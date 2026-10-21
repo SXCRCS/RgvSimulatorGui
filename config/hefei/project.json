@@ -17,17 +17,19 @@
   "cells": "cells.csv",
   "devices": "devices.json",
   "opcua": { "namespaceIndex": 3, "nodeTemplate": "{server}.{tag}" },
-  // 合肥提升机 15001–15004 是 OPC 10 字节 PLC 协议（不是智世 Modbus），模拟器还没有对应行为类，先不模拟（用户 2026-10-21 确认，记遗留）
+  // 合肥提升机 15001–15004 是 OPC 10 字节 PLC 协议（不是智世 Modbus）：用通用握手型行为，配置在 config/behaviors/hefei-elevator.json
   "behaviors": [
     { "match": { "connection": "SiemensPlcVehical*" }, "behavior": "ShicangRgv",  "protocol": "shicang-rgv" },
+    { "match": { "type": "Elevator" },                 "behavior": "Handshake",   "spec": "hefei-elevator" },
     { "match": { "type": "Conveyor" },                 "behavior": "PlcConveyor", "protocol": "plc-conveyor-10b" },
     { "match": { "type": "Scanner|SafetyDoor" },       "behavior": "Passive" }
   ],
   "params": {
     "ShicangRgv": { "stepMs": 1000, "workMs": 1500, "acceptHoldMs": 300, "bufferHoldMs": 500 },
-    "PlcConveyor": { "runMs": 1500 }
+    "PlcConveyor": { "runMs": 1500 },
+    "hefei-elevator": { "layerMs": 1500, "workMs": 2000 }
   },
-  // 提升机不模拟，暂不写输送线 ⇄ 提升机对接（库里 T_DEVICE_MAIN 提升机参数 conveyor1..5 就是各层对接口，接上提升机时可照抄）
+  // 提升机按握手型行为自己跑，还没接交互层的对接规则，暂不写输送线 ⇄ 提升机对接（库里提升机参数 conveyor1..5 就是各层对接口）
   "docks": [],
   "rules": ["../rules/standard.json"],
   // 车的初始位置（层-列-排），可选；没写的车接着上一台往后找图上的空货位

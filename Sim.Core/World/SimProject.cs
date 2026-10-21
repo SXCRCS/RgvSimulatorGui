@@ -12,7 +12,7 @@ namespace Kean.Tools.RgvSimulatorGui.World
     /// <summary>devices.json 里的一台设备，加上按 project.json 匹配出的行为类、字段表和监听端点</summary>
     internal sealed record ProjectDevice(
         int Id, string Type, string Connection, string Server,
-        string Behavior, string Protocol, string Endpoint, JsonObject Params);
+        string Behavior, string Protocol, string Endpoint, JsonObject Params, string Spec = null);
 
     /// <summary>输送线 ⇄ 提升机对接（库里没有，project.json 手写）</summary>
     internal sealed record Dock(int Hoist, int Tier, string Side, int Conveyor);
@@ -392,7 +392,7 @@ namespace Kean.Tools.RgvSimulatorGui.World
         {
             string connection = (string)device.Params["connection"] ?? "";
             string server = (string)device.Params["server"] ?? "";
-            string behavior = null, protocol = null;
+            string behavior = null, protocol = null, spec = null;
             foreach (var rule in behaviors)
             {
                 // yzc 行为匹配：match 里每一项都要满足（| 分隔可选值，* 通配），取第一条匹配的
@@ -405,6 +405,11 @@ namespace Kean.Tools.RgvSimulatorGui.World
                 {
                     behavior = (string)rule["behavior"];
                     protocol = (string)rule["protocol"] ?? Protocol.ProtocolCatalog.DefaultFor(behavior);
+                    spec = (string)rule["spec"];
+                    if (spec != null && Behaviors.HandshakeSpec.Current.TryGetValue(spec, out var handshake))
+                    {
+                        protocol = handshake.Protocol;   // 握手型设备的字段表由行为配置指定
+                    }
                     break;
                 }
             }
@@ -420,7 +425,7 @@ namespace Kean.Tools.RgvSimulatorGui.World
                     Warnings.Add($"设备 {device.Id}（{behavior}）的 server「{server}」在 appsettings 的 Connections:{kind} 里没有");
                 }
             }
-            return new ProjectDevice(device.Id, device.Type, connection, server, behavior, protocol, endpoint, device.Params);
+            return new ProjectDevice(device.Id, device.Type, connection, server, behavior, protocol, endpoint, device.Params, spec);
         }
 
         /// <summary>
@@ -438,6 +443,24 @@ namespace Kean.Tools.RgvSimulatorGui.World
                 if (!Protocol.ProtocolCatalog.BehaviorNames.Contains(behavior ?? "", StringComparer.OrdinalIgnoreCase))
                 {
                     Errors.Add($"{where}：行为类「{behavior}」不认识（可用：{string.Join("、", Protocol.ProtocolCatalog.BehaviorNames)}）");
+                    continue;
+                }
+                if (string.Equals(behavior, Protocol.ProtocolCatalog.HandshakeName, StringComparison.OrdinalIgnoreCase))
+                {
+                    // yzc 握手型：spec 指 config/behaviors 下的行为配置（加载时已按它的字段表校验过），字段表跟着它走
+                    string spec = (string)behaviors[i]["spec"];
+                    if (spec == null)
+                    {
+                        Errors.Add($"{where}：Handshake 要写 spec（config/behaviors 下的行为配置名）");
+                    }
+                    else if (catalog != null && !Behaviors.HandshakeSpec.Current.ContainsKey(spec))
+                    {
+                        Errors.Add($"{where}：行为配置「{spec}」不存在（config/behaviors 下没有 {spec}.json，或它没通过校验）");
+                    }
+                    else if (protocol != null && Behaviors.HandshakeSpec.Current.TryGetValue(spec, out var handshake) && !string.Equals(protocol, handshake.Protocol, StringComparison.OrdinalIgnoreCase))
+                    {
+                        Errors.Add($"{where}：Handshake 的字段表由行为配置「{spec}」指定（{handshake.Protocol}），这里不要另写 protocol");
+                    }
                     continue;
                 }
                 if (catalog == null || string.Equals(behavior, Protocol.ProtocolCatalog.PassiveName, StringComparison.OrdinalIgnoreCase))

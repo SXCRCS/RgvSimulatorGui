@@ -1,0 +1,48 @@
+// 合肥 PLC 提升机（通用握手型行为 Handshake 的第一个例子，格式见 Sim.Core\Behaviors\Handshake.cs 的说明）。
+// 流程按 RCS：下达（取货标志 1 / 送货标志 5）→ 运行 1 → 到层、交接 → 完成 2 → WCS 应答（标志 2）→ 空闲 0；复位（标志 4）清回空闲。
+// RCS 发取货前要求开关状态是 0 或 2，发送货前要求是 3（提升机参数 instructionSensor）；进出车要看 bit1 / bit2 / bit3。
+// 车进出轿厢时 PLC 何时置“允许进 / 出”位（bit2 / bit3）没有资料，先不自动置，字段表页可手改（待确认）。
+{
+  "name": "hefei-elevator",
+  "kind": "hoist",
+  "protocol": "hefei-elevator-10b",
+  "params": { "layerMs": 1500, "workMs": 2000 },
+  "init": { "state": 0, "layer": 1, "positionlayer": 1, "atLayer": 1, "hasCargo": 0, "allowIn": 0, "allowOut": 0 },
+  "editable": ["state", "layer", "positionlayer", "hasCargo", "atLayer", "allowIn", "allowOut"],
+  "commands": [
+    { "name": "复位", "when": "cmd.header == 4", "anytime": true, "abort": true,
+      "steps": [ { "set": { "state": 0, "instruction": 0, "atLayer": 1 } } ] },
+    { "name": "应答", "when": "cmd.header == 2 && state == 2", "anytime": true,
+      "steps": [ { "set": { "state": 0, "instruction": 0 } } ] },
+    { "name": "出提升机解锁", "when": "cmd.header == 6", "anytime": true,
+      "steps": [ { "set": { "allowOut": 0 } } ] },
+    { "name": "取货", "when": "(cmd.header == 1 || cmd.header == 5) && cmd.type == 2 && state == 0",
+      "steps": [
+        { "let": { "target": "keyIndex('conveyor', cmd.destination)" } },
+        { "if": "target == null", "set": { "state": 31 }, "stop": true },
+        { "set": { "state": 1, "instruction": "cmd.number", "atLayer": 0 } },
+        { "move": { "field": "layer", "to": "target", "stepMs": "layerMs", "also": ["positionlayer"] } },
+        { "set": { "atLayer": 1 } },
+        { "wait": "workMs" },
+        { "set": { "hasCargo": 1, "state": 2 }, "event": "lift" }
+      ] },
+    { "name": "送货", "when": "(cmd.header == 1 || cmd.header == 5) && cmd.type == 3 && state == 0",
+      "steps": [
+        { "let": { "target": "keyIndex('conveyor', cmd.destination)" } },
+        { "if": "target == null", "set": { "state": 31 }, "stop": true },
+        { "set": { "state": 1, "instruction": "cmd.number", "atLayer": 0 } },
+        { "move": { "field": "layer", "to": "target", "stepMs": "layerMs", "also": ["positionlayer"] } },
+        { "set": { "atLayer": 1 } },
+        { "wait": "workMs" },
+        { "set": { "hasCargo": 0, "state": 2 }, "event": "lower" }
+      ] },
+    { "name": "换层", "when": "(cmd.header == 1 || cmd.header == 5) && cmd.type == 5 && state == 0",
+      "steps": [
+        { "let": { "target": "keyIndex('conveyor', cmd.destination)" } },
+        { "if": "target == null", "set": { "state": 31 }, "stop": true },
+        { "set": { "state": 1, "instruction": "cmd.number", "atLayer": 0 } },
+        { "move": { "field": "layer", "to": "target", "stepMs": "layerMs", "also": ["positionlayer"] } },
+        { "set": { "atLayer": 1, "state": 2 } }
+      ] }
+  ]
+}

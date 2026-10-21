@@ -22,6 +22,13 @@ namespace Kean.Tools.RgvSimulatorGui
             try
             {
                 Protocol.ProtocolCatalog.Current = Protocol.ProtocolCatalog.Load();
+                // yzc 通用握手型设备的行为配置（config/behaviors）：按字段表校验字段名、表达式，有错拒绝启动
+                var specErrors = new System.Collections.Generic.List<string>();
+                Behaviors.HandshakeSpec.Current = Behaviors.HandshakeSpec.Load(Behaviors.HandshakeSpec.DefaultFolder, Protocol.ProtocolCatalog.Current, specErrors);
+                if (specErrors.Count > 0)
+                {
+                    throw new Protocol.ProtocolException("行为配置（config/behaviors）：" + Environment.NewLine + string.Join(Environment.NewLine, specErrors));
+                }
             }
             catch (Exception ex)
             {

@@ -34,6 +34,7 @@ namespace Kean.Tools.RgvSimulatorGui
             public OpcUaFrameServer Server;
             public readonly List<OpcDeviceHost<ShicangRgv>> Cars = new();
             public readonly List<PassiveHost> Passives = new();
+            public readonly List<OpcDeviceHost<Handshake>> Handshakes = new();
         }
 
         /// <summary>四向车 OPC 服务器的身份：应用 URI 不能和车命名空间同名（同名会把它顶到 ns=1），也不和输送线服务器重名</summary>
@@ -152,10 +153,11 @@ namespace Kean.Tools.RgvSimulatorGui
         /// 起一台 OPC 服务器（一个端口），挂上世仓车和被动设备，登记进项目的交互层。失败时把这些宿主释放掉，返回 null
         /// </summary>
         private async Task<OpcGroup> StartOpcGroupAsync(SimProject project, string label, int port,
-            IReadOnlyList<OpcDeviceHost<ShicangRgv>> cars, IReadOnlyList<PassiveHost> passives)
+            IReadOnlyList<OpcDeviceHost<ShicangRgv>> cars, IReadOnlyList<PassiveHost> passives, IReadOnlyList<OpcDeviceHost<Handshake>> handshakes = null)
         {
             passives ??= Array.Empty<PassiveHost>();
-            var endpoints = cars.Select(h => h.Endpoint).Concat(passives.SelectMany(p => p.Endpoints)).ToList();
+            handshakes ??= Array.Empty<OpcDeviceHost<Handshake>>();
+            var endpoints = cars.Select(h => h.Endpoint).Concat(passives.SelectMany(p => p.Endpoints)).Concat(handshakes.Select(h => h.Endpoint)).ToList();
             var server = await OpcUaFrameServer.StartAsync(HfflIdentity, port, endpoints, Log);
             if (server == null)
             {
@@ -167,6 +169,7 @@ namespace Kean.Tools.RgvSimulatorGui
                 {
                     passive.Dispose();
                 }
+                DetachHandshakes(handshakes);
                 RefreshStatus();
                 return null;
             }
@@ -182,6 +185,8 @@ namespace Kean.Tools.RgvSimulatorGui
                 _hfflCars.Add(new HfflCarVm(host, Log) { Project = label });
             }
             AttachPassives(passives, server.NodeManager, project);
+            group.Handshakes.AddRange(handshakes);
+            AttachHandshakes(handshakes, server.NodeManager, project);
             int ns = server.NodeManager.DeviceNamespaceIndex;
             if (cars.Count > 0)
             {
@@ -291,6 +296,7 @@ namespace Kean.Tools.RgvSimulatorGui
                     host.Dispose();
                 }
                 DetachPassives(group.Passives);
+                DetachHandshakes(group.Handshakes);
                 try { group.Server.Stop(); } catch { }
             }
             _opcGroups.Clear();

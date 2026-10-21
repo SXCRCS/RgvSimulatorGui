@@ -102,6 +102,7 @@ namespace Kean.Tools.RgvSimulatorGui
             StopHffl();
             StopHoists();
             StopConveyors();
+            StopModbusHandshakes();
         }
 
         // ===== 按 project.json 建设备 =====
@@ -119,7 +120,7 @@ namespace Kean.Tools.RgvSimulatorGui
             foreach (var project in Projects)
             {
                 var devices = project.Devices.Where(d => d.Behavior != null).ToList();
-                int before = _cars.Count + _hoists.Count + _conveyors.Count + _hfflCars.Count + PassiveCount();
+                int before = _cars.Count + _hoists.Count + _conveyors.Count + _hfflCars.Count + PassiveCount() + AllHandshakes().Count();
                 var usedCells = new HashSet<Cell>();
                 Cell cursor = null;
 
@@ -141,12 +142,21 @@ namespace Kean.Tools.RgvSimulatorGui
                 {
                     LogDocks(project);
                 }
+                // 握手型设备走 Modbus 的：各起一个从站（OPC 的在下面按端口挂到服务器上）
+                foreach (var device in devices.Where(d => d.Behavior == ProtocolCatalog.HandshakeName && !ProjectSet.IsOpc(d)))
+                {
+                    if (TryPort(project, device, out int port))
+                    {
+                        AddModbusHandshake(project, device, address, port);
+                    }
+                }
 
                 // yzc OPC 设备按端口分组：一个端口一台服务器（同一台 PLC）
                 cursor = null;
                 foreach (var port in devices.Where(ProjectSet.IsOpc).GroupBy(d => ProjectSet.PortOf(d.Endpoint)).OrderBy(g => g.Key))
                 {
                     var passives = BuildPassives(project, port.Where(d => d.Behavior == "Passive"));
+                    var handshakes = port.Where(d => d.Behavior == ProtocolCatalog.HandshakeName).Select(d => BuildOpcHandshake(project, d)).Where(h => h != null).ToList();
                     var conveyors = port.Where(d => d.Behavior == "PlcConveyor").ToList();
                     if (conveyors.Count > 0)
                     {
@@ -159,15 +169,18 @@ namespace Kean.Tools.RgvSimulatorGui
                             Table = TableOf(d)
                         }).ToList();
                         int runMs = Math.Clamp(ParamInt(project.ParamsOf("PlcConveyor"), "runMs", ConveyorRunMs()), 250, 60000);
-                        var extra = passives.SelectMany(p => p.Endpoints).ToList();
+                        var extra = passives.SelectMany(p => p.Endpoints).Concat(handshakes.Select(h => h.Endpoint)).ToList();
                         var group = await StartConveyorGroupAsync(project, project.Name, project.Name, port.Key, template, runMs, extra);
                         if (group == null)
                         {
                             DetachPassives(passives);
+                            DetachHandshakes(handshakes);
                             continue;
                         }
                         group.Passives.AddRange(passives);
                         AttachPassives(passives, group.Server.NodeManager, project);
+                        group.Handshakes.AddRange(handshakes);
+                        AttachHandshakes(handshakes, group.Server.NodeManager, project);
                         continue;
                     }
                     var cars = new List<OpcDeviceHost<ShicangRgv>>();
@@ -189,10 +202,10 @@ namespace Kean.Tools.RgvSimulatorGui
                         cars.Add(new OpcDeviceHost<ShicangRgv>(device.Id, TableOf(device) ?? ShicangTable, car, device.Server,
                             (string)device.Params["readTag"], (string)device.Params["writeTag"], SimClock.Shared, Log, project.Name));
                     }
-                    await StartOpcGroupAsync(project, project.Name, port.Key, cars, passives);
+                    await StartOpcGroupAsync(project, project.Name, port.Key, cars, passives, handshakes);
                 }
 
-                int built = _cars.Count + _hoists.Count + _conveyors.Count + _hfflCars.Count + PassiveCount() - before;
+                int built = _cars.Count + _hoists.Count + _conveyors.Count + _hfflCars.Count + PassiveCount() + AllHandshakes().Count() - before;
                 Log($"[{project.Name}] 已按配置建好 {built} 台（设备清单里要模拟的 {devices.Count} 台；被动设备按读节点合并）");
             }
             if (_cars.Count > 0 && CarGrid.SelectedIndex < 0)
@@ -264,6 +277,102 @@ namespace Kean.Tools.RgvSimulatorGui
                     }
                 }
                 return -1;
+            }
+        }
+
+        // ===== 通用握手型设备（行为由 config/behaviors 描述，如合肥提升机）=====
+
+        private readonly List<(string Label, ModbusDeviceHost<Handshake> Host, ModbusTcpSlave Slave)> _modbusHandshakes = new();
+
+        private OpcDeviceHost<Handshake> BuildOpcHandshake(SimProject project, ProjectDevice device)
+        {
+            if (!HandshakeSpec.Current.TryGetValue(device.Spec ?? "", out var spec) || ProtocolCatalog.Current.Find(spec.Protocol) is not { } table)
+            {
+                Log($"[{project.Name}] 设备 {device.Id} 的行为配置「{device.Spec}」没有，不建");
+                return null;
+            }
+            var behavior = new Handshake(device.Id, spec, table, device.Params, project.ParamsOf(spec.Name), Log);
+            return new OpcDeviceHost<Handshake>(device.Id, table, behavior, device.Server,
+                (string)device.Params["readTag"], (string)device.Params["writeTag"], SimClock.Shared, Log, project.Name);
+        }
+
+        private void AddModbusHandshake(SimProject project, ProjectDevice device, IPAddress address, int port)
+        {
+            if (!HandshakeSpec.Current.TryGetValue(device.Spec ?? "", out var spec) || ProtocolCatalog.Current.Find(spec.Protocol) is not { } table)
+            {
+                Log($"[{project.Name}] 设备 {device.Id} 的行为配置「{device.Spec}」没有，不建");
+                return;
+            }
+            var slave = new ModbusTcpSlave(port, UnitOf(device), address);
+            slave.AttachTrace(Trace.DeviceTracer.Create(device.Id, table, project.Name));
+            var behavior = new Handshake(device.Id, spec, table, device.Params, project.ParamsOf(spec.Name), Log);
+            // yzc 握手型 Modbus 设备：写入覆盖行为配置的 trigger 字段才算新命令
+            var host = new ModbusDeviceHost<Handshake>(device.Id, table, behavior, slave, spec.Trigger, SimClock.Shared, Log, project.Name) { World = project.World };
+            try
+            {
+                host.Start();
+            }
+            catch (Exception ex)
+            {
+                Log($"设备{device.Id}（{spec.Name}）绑定 {address}:{port} 失败：{ex.Message}（端口被占用？）");
+                host.Dispose();
+                slave.Dispose();
+                return;
+            }
+            project.World?.Register(host);
+            _modbusHandshakes.Add((project.Name, host, slave));
+            Log($"设备{device.Id} 已启动（{project.Name}，握手型 {spec.Name}）：{address}:{port}");
+        }
+
+        private static void AttachHandshakes(IEnumerable<OpcDeviceHost<Handshake>> hosts, IOpcFramePort port, SimProject project)
+        {
+            foreach (var host in hosts)
+            {
+                host.World = project?.World;
+                host.Attach(port);
+                project?.World?.Register(host);
+            }
+        }
+
+        private static void DetachHandshakes(IEnumerable<OpcDeviceHost<Handshake>> hosts)
+        {
+            foreach (var host in hosts)
+            {
+                host.World?.Unregister(host.Device);
+                host.Dispose();
+            }
+        }
+
+        private void StopModbusHandshakes()
+        {
+            foreach (var (_, host, slave) in _modbusHandshakes)
+            {
+                host.World?.Unregister(host.Device);
+                host.Dispose();
+                slave.Dispose();
+            }
+            _modbusHandshakes.Clear();
+        }
+
+        /// <summary>全部在跑的握手型设备（项目、宿主）</summary>
+        private IEnumerable<(string Label, DeviceHost<Handshake> Host)> AllHandshakes() =>
+            _conveyorGroups.SelectMany(g => g.Handshakes.Select(h => (g.Label, (DeviceHost<Handshake>)h)))
+                .Concat(_opcGroups.SelectMany(g => g.Handshakes.Select(h => (g.Label, (DeviceHost<Handshake>)h))))
+                .Concat(_modbusHandshakes.Select(m => (m.Label, (DeviceHost<Handshake>)m.Host)));
+
+        /// <summary>字段表页：握手型设备按它的字段表列出，配置里 editable 的字段可改</summary>
+        private void AddHandshakeFieldSources(List<FieldSource> list)
+        {
+            foreach (var (label, host) in AllHandshakes())
+            {
+                list.Add(new FieldSource
+                {
+                    Label = $"{label} · {host.Behavior.Spec.Name} {host.Device}",
+                    Table = host.Table,
+                    Read = () => host.Read(b => (b.FeedbackFields(), (Fields)null)),
+                    Editable = host.Behavior.EditableFields,
+                    Set = (field, value) => SetField(host, host.Behavior, field, value)
+                });
             }
         }
 

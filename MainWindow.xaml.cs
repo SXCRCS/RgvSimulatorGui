@@ -45,6 +45,7 @@ namespace Kean.Tools.RgvSimulatorGui
             public ConveyorLine Line;               // 输送线宿主（Core 时钟推进）
             public readonly List<PlcConveyor> Devices = new();
             public readonly List<PassiveHost> Passives = new();   // 同一台 PLC 上的扫码器、安全门（节点挂在这台服务器上）
+            public readonly List<OpcDeviceHost<Handshake>> Handshakes = new();   // 同一台 PLC 上的握手型设备（合肥提升机）
         }
 
         private ConveyorGroup GroupOf(PlcConveyor device) => _conveyorGroups.FirstOrDefault(g => g.Devices.Contains(device));
@@ -783,7 +784,7 @@ namespace Kean.Tools.RgvSimulatorGui
             group.Line.Start();
             int ns = group.Namespace = opcServer.NodeManager.ConveyorNamespaceIndex;
             string endpoint = group.Endpoint;
-            Log($"输送线已启动（{label}）：{endpoint}，{group.Devices.Count} 台" + (extra?.Count > 0 ? $"，另挂被动设备节点 {extra.Count} 组" : "") + $"，命名空间索引 ns={ns}");
+            Log($"输送线已启动（{label}）：{endpoint}，{group.Devices.Count} 台" + (extra?.Count > 0 ? $"，另挂节点 {extra.Count} 组（被动设备、握手型设备）" : "") + $"，命名空间索引 ns={ns}");
             // RCS 侧是按设备表里的 server 名去取地址、再拼 ns=3;s={server}.{readTag} 订阅的，这里把该填的东西直白打出来
             if (group.Devices.Count > 0)
             {
@@ -875,6 +876,7 @@ namespace Kean.Tools.RgvSimulatorGui
                 try { group.Server.Stop(); } catch { }
                 group.Line?.Dispose();           // 从交互层注销：进行中的交接作废，规则引擎会释放提升机
                 DetachPassives(group.Passives);
+                DetachHandshakes(group.Handshakes);
             }
             _conveyorGroups.Clear();
             _conveyors.Clear();
