@@ -281,6 +281,11 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
                 {
                     reject = $"终点 {cmd.To} 不在地图上";
                 }
+                else if (_map != null && FirstGap(cmd) is string gap)
+                {
+                    // yzc 按图走格：路上（先走列再走排）有不存在的货位就走不通，不跳过空位（与智世车同一口径）
+                    reject = $"去 {cmd.To} 的路上 {gap} 不在地图上，走不通";
+                }
             }
 
             if (IsBusy)
@@ -326,6 +331,32 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
                 _log($"[OPC车{DeviceId}] 注意：命令起点 {cmd.From} 与车当前位置 {Position} 不同，按当前位置出发");
             }
             Start(cmd);
+        }
+
+        /// <summary>
+        /// 从出发格（执行中的行驶命令按它的终点算，否则按当前位置）照 <see cref="StepOnce"/> 的走法（先列后排）到 cmd 终点，
+        /// 第一格不在地图上的货位；都在返回 null
+        /// </summary>
+        private string FirstGap(HfflCommand cmd)
+        {
+            bool fromCurrent = IsBusy && _current != null && _current.Type is 1 or 2;
+            int bay = fromCurrent ? _current.ToBay : Bay, row = fromCurrent ? _current.ToRow : Row;
+            while (bay != cmd.ToBay || row != cmd.ToRow)
+            {
+                if (bay != cmd.ToBay)
+                {
+                    bay += Math.Sign(cmd.ToBay - bay);
+                }
+                else
+                {
+                    row += Math.Sign(cmd.ToRow - row);
+                }
+                if (!_map.Contains(cmd.ToTier, bay, row))
+                {
+                    return CellText(cmd.ToTier, bay, row);
+                }
+            }
+            return null;
         }
 
         private void Start(HfflCommand cmd)
