@@ -108,6 +108,26 @@
                             </StackPanel>
                         </StackPanel>
                     </RadioButton>
+                    <RadioButton x:Name="NavFields" Style="{StaticResource NavItem}" Tag="fields" Checked="OnNavChecked"
+                                 ToolTip="按字段表自动列出每台在跑设备的全部字段，可手改的字段直接改">
+                        <StackPanel Orientation="Horizontal">
+                            <ui:SymbolIcon Symbol="Table24" FontSize="20"/>
+                            <StackPanel Margin="12,0,0,0">
+                                <TextBlock Text="字段表" FontSize="14" FontWeight="SemiBold"/>
+                                <TextBlock x:Name="FieldNavStatus" Text="按协议字段看 / 改" FontSize="11" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </RadioButton>
+                    <RadioButton x:Name="NavRules" Style="{StaticResource NavItem}" Tag="rules" Checked="OnNavChecked"
+                                 ToolTip="设备之间的联动规则：正在跑的实例、当前步骤、在等什么">
+                        <StackPanel Orientation="Horizontal">
+                            <ui:SymbolIcon Symbol="Flow24" FontSize="20"/>
+                            <StackPanel Margin="12,0,0,0">
+                                <TextBlock Text="联动规则" FontSize="14" FontWeight="SemiBold"/>
+                                <TextBlock x:Name="RuleNavStatus" Text="无实例" FontSize="11" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </RadioButton>
                 </StackPanel>
             </DockPanel>
 
@@ -1043,6 +1063,111 @@
                                 </StackPanel>
                             </Grid>
                         </DockPanel>
+                    </Border>
+                </Grid>
+
+                <!-- ================= 字段表 ================= -->
+                <Grid x:Name="FieldPage" Grid.Row="0" Visibility="Collapsed">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+                    <DockPanel Grid.Row="0" Margin="2,0,0,12">
+                        <ComboBox x:Name="FieldDeviceBox" DockPanel.Dock="Right" Width="200" VerticalAlignment="Center"
+                                  SelectionChanged="OnFieldDeviceChanged" ToolTip="选一台在跑的设备"/>
+                        <StackPanel>
+                            <TextBlock Text="字段表" Style="{StaticResource PageTitle}"/>
+                            <TextBlock Style="{StaticResource PageSubtitle}"
+                                       Text="列按协议字段表自动生成 · 反馈区的值读自设备行为（Core），可改的字段改的也是行为状态，下一次刷反馈就带出去 · 命令区显示 WCS 最近写入的一帧"/>
+                        </StackPanel>
+                    </DockPanel>
+                    <Border Grid.Row="1" Style="{StaticResource Card}" Padding="4,10,4,4">
+                        <DockPanel>
+                            <DockPanel DockPanel.Dock="Top" Margin="12,0,12,6">
+                                <TextBlock x:Name="FieldErrorText" DockPanel.Dock="Right" FontSize="12"
+                                           Foreground="{DynamicResource SystemFillColorCriticalBrush}"/>
+                                <TextBlock x:Name="FieldTitle" Text="字段表" Style="{StaticResource Caption}" Margin="0"/>
+                            </DockPanel>
+                            <Grid>
+                                <DataGrid x:Name="FieldGrid" Style="{StaticResource DeviceGrid}"
+                                          BeginningEdit="OnFieldBeginEdit" CellEditEnding="OnFieldEndEdit">
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn Header="区" Width="Auto" IsReadOnly="True" Binding="{Binding Section}" ElementStyle="{StaticResource CellRead}"/>
+                                        <DataGridTextColumn Header="字段" Width="Auto" IsReadOnly="True" Binding="{Binding Name}">
+                                            <DataGridTextColumn.ElementStyle>
+                                                <Style TargetType="TextBlock" BasedOn="{StaticResource CellRead}">
+                                                    <Setter Property="FontWeight" Value="SemiBold"/>
+                                                </Style>
+                                            </DataGridTextColumn.ElementStyle>
+                                        </DataGridTextColumn>
+                                        <DataGridTextColumn Header="类型" Width="Auto" IsReadOnly="True" Binding="{Binding TypeText}" ElementStyle="{StaticResource CellMono}"/>
+                                        <DataGridTemplateColumn Header="值" Width="Auto" MinWidth="140">
+                                            <DataGridTemplateColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <TextBox Style="{StaticResource CellMonoBox}" IsReadOnly="{Binding ReadOnly}" Focusable="{Binding Editable}"
+                                                             Text="{Binding Value, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
+                                                             GotFocus="OnFieldBoxGotFocus" LostFocus="OnFieldBoxLostFocus" KeyDown="OnFieldBoxKeyDown"/>
+                                                </DataTemplate>
+                                            </DataGridTemplateColumn.CellTemplate>
+                                        </DataGridTemplateColumn>
+                                        <DataGridTextColumn Header="说明" Width="*" MinWidth="200" IsReadOnly="True" Binding="{Binding Note}" ElementStyle="{StaticResource CellRead}"/>
+                                    </DataGrid.Columns>
+                                </DataGrid>
+                                <StackPanel x:Name="FieldEmptyHint" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,36,0,0" IsHitTestVisible="False">
+                                    <ui:SymbolIcon Symbol="Table24" FontSize="36" HorizontalAlignment="Center" Foreground="{DynamicResource TextFillColorDisabledBrush}"/>
+                                    <TextBlock Text="还没有设备在跑，先到别的页启动" Margin="0,8,0,0" Foreground="{DynamicResource TextFillColorTertiaryBrush}"/>
+                                </StackPanel>
+                            </Grid>
+                        </DockPanel>
+                    </Border>
+                </Grid>
+
+                <!-- ================= 联动规则 ================= -->
+                <Grid x:Name="RulePage" Grid.Row="0" Visibility="Collapsed">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <StackPanel Grid.Row="0" Margin="2,0,0,12">
+                        <TextBlock Text="联动规则" Style="{StaticResource PageTitle}"/>
+                        <TextBlock Style="{StaticResource PageSubtitle}"
+                                   Text="设备之间的交接都由规则完成（config/rules）· 只读：显示规则引擎正在跑的实例、当前步骤、在等什么 · 每一步也写进报文追踪（ev=rule）"/>
+                    </StackPanel>
+                    <Border Grid.Row="1" Style="{StaticResource Card}" Padding="4,10,4,4" Margin="0,0,0,12">
+                        <DockPanel>
+                            <TextBlock x:Name="RuleSummaryText" DockPanel.Dock="Top" Text="" Style="{StaticResource Caption}" Margin="12,0,12,6"/>
+                            <Grid>
+                                <DataGrid x:Name="RuleGrid" Style="{StaticResource DeviceGrid}" IsReadOnly="True">
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn Header="实例" Width="Auto" Binding="{Binding Id}" ElementStyle="{StaticResource CellReadNum}"/>
+                                        <DataGridTextColumn Header="规则" Width="Auto" Binding="{Binding Rule}">
+                                            <DataGridTextColumn.ElementStyle>
+                                                <Style TargetType="TextBlock" BasedOn="{StaticResource CellRead}">
+                                                    <Setter Property="FontWeight" Value="SemiBold"/>
+                                                </Style>
+                                            </DataGridTextColumn.ElementStyle>
+                                        </DataGridTextColumn>
+                                        <DataGridTextColumn Header="设备" Width="Auto" Binding="{Binding Device}" ElementStyle="{StaticResource CellReadNum}"/>
+                                        <DataGridTextColumn Header="当前步骤" Width="*" MinWidth="200" Binding="{Binding Step}" ElementStyle="{StaticResource CellMono}"/>
+                                        <DataGridTextColumn Header="在等什么" Width="*" MinWidth="200" Binding="{Binding Waiting}" ElementStyle="{StaticResource CellRead}"/>
+                                    </DataGrid.Columns>
+                                </DataGrid>
+                                <StackPanel x:Name="RuleEmptyHint" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,36,0,0" IsHitTestVisible="False">
+                                    <ui:SymbolIcon Symbol="Flow24" FontSize="36" HorizontalAlignment="Center" Foreground="{DynamicResource TextFillColorDisabledBrush}"/>
+                                    <TextBlock Text="没有正在运行的规则实例" Margin="0,8,0,0" Foreground="{DynamicResource TextFillColorTertiaryBrush}"/>
+                                </StackPanel>
+                            </Grid>
+                        </DockPanel>
+                    </Border>
+                    <Border Grid.Row="2" Style="{StaticResource Card}">
+                        <StackPanel>
+                            <TextBlock Text="最近告警（超时、设备故障暂停等）" Style="{StaticResource Caption}"/>
+                            <TextBox x:Name="RuleAlarmBox" Style="{x:Null}" IsReadOnly="True" AcceptsReturn="True" TextWrapping="NoWrap" MaxHeight="110"
+                                     Background="Transparent" BorderThickness="0" Foreground="{DynamicResource SystemFillColorCriticalBrush}"
+                                     FontFamily="Consolas" FontSize="12.5" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"/>
+                            <TextBlock x:Name="RuleNoAlarmText" Text="近期没有告警" Foreground="{DynamicResource TextFillColorTertiaryBrush}" FontSize="12"/>
+                        </StackPanel>
                     </Border>
                 </Grid>
 

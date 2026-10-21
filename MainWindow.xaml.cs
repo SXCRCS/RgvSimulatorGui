@@ -81,6 +81,7 @@ namespace Kean.Tools.RgvSimulatorGui
             CarGrid.ItemsSource = _cars;
             HoistGrid.ItemsSource = _hoists;
             ConveyorGrid.ItemsSource = _conveyors;
+            FieldGrid.ItemsSource = _fieldRows;
             InitHffl();                         // OPC 四向车页（MainWindow.Hffl.cs）
             CarGrid.SelectionChanged += OnSelectionChanged;
             _timer.Tick += (_, __) => OnTick();
@@ -144,6 +145,9 @@ namespace Kean.Tools.RgvSimulatorGui
             TickHffl();
             RefreshNavStatus();
             RefreshOpsTitle();
+            RefreshFieldDevices();
+            RefreshFieldValues();
+            RefreshRulePanel();
         }
 
         /// <summary>一节输送线的运行耗时（毫秒），按界面上的参数</summary>
@@ -191,6 +195,7 @@ namespace Kean.Tools.RgvSimulatorGui
             CarNavStatus.Text = Summary(_cars.Count, _cars.Count(c => c.IsConnected), _cars.Select(c => c.Port));
             HoistNavStatus.Text = Summary(_hoists.Count, _hoists.Count(h => h.IsConnected), _hoists.Select(h => h.Port));
             RefreshHfflNavStatus();
+            RuleNavStatus.Text = _world == null ? "未启用" : $"{_world.Engine.Rules.Rules.Count} 条规则 · {_world.Engine.Instances.Count} 个实例";
             ConveyorNavStatus.Text = _conveyorServer == null
                 ? (_importedConveyors != null ? $"未启动 · 已导入 {_importedConveyors.Count} 台" : "未启动")
                 : $"{_conveyors.Count} 节 · {_conveyors.Count(c => c.State == 1)} 运行 · {_conveyors.Count(c => c.HasCargo)} 有货 · 会话 {_conveyorServer.SessionCount}";
@@ -235,6 +240,12 @@ namespace Kean.Tools.RgvSimulatorGui
             HfflPage.Visibility = page == "hffl" ? Visibility.Visible : Visibility.Collapsed;
             HoistPage.Visibility = page == "hoist" ? Visibility.Visible : Visibility.Collapsed;
             ConveyorPage.Visibility = page == "conveyor" ? Visibility.Visible : Visibility.Collapsed;
+            FieldPage.Visibility = page == "fields" ? Visibility.Visible : Visibility.Collapsed;
+            RulePage.Visibility = page == "rules" ? Visibility.Visible : Visibility.Collapsed;
+            // 切过去马上刷一次，不等下一拍定时器
+            RefreshFieldDevices();
+            RefreshFieldValues();
+            RefreshRulePanel();
         }
 
         // ===== 外观：亮/暗 + 配色方案（记在 %LocalAppData%\RgvSimulatorGui\appearance.txt，下次打开沿用）=====

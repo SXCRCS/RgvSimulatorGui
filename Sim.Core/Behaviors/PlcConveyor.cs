@@ -12,7 +12,7 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
     /// <para>3. "运行（1）"只表示真的在转，停着等一律报空闲。</para>
     /// </summary>
     /// <remarks>交给下一节、和提升机交接的流程原来写在 ConveyorFlow / HoistTransferLink 里，现在是 rules/standard.json 的规则。</remarks>
-    internal sealed class PlcConveyor : IDeviceBehavior, ICargoHolder
+    internal sealed class PlcConveyor : IDeviceBehavior, ICargoHolder, IFieldEditable
     {
         private double _runLeftMs;
         private bool _waitingForCargo;
@@ -355,6 +355,25 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
         }
 
         // ===== 交互层 =====
+
+        // yzc 字段表页手改：有货位；状态只认 30（置故障）和 0（清故障回空闲），其余状态由流转逻辑管
+        private static readonly string[] Editable = { "hasCargo", "state" };
+
+        public System.Collections.Generic.IReadOnlyCollection<string> EditableFields => Editable;
+
+        public bool TrySetField(string field, long value, out string error)
+        {
+            error = null;
+            switch (field)
+            {
+                case "hasCargo": HasCargo = value != 0; break;
+                case "state" when value >= 30: Fault(); break;
+                case "state" when value == 0: ClearFault(); break;
+                case "state": error = "状态只能手改成 0（清故障）或 ≥30（故障）"; return false;
+                default: error = $"{field} 不能手改"; return false;
+            }
+            return true;
+        }
 
         public object Get(string name) => name switch
         {

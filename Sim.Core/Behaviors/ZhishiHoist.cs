@@ -32,7 +32,7 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
     /// <para>输送线呼叫（交互规则的 hoist.call）：占用提升机（反馈区显示 10 万起的搬运号）、升降到层，交接由规则的 transfer 完成；
     /// 卸货完成时写完成并释放（老代码 HoistTransferLink 的 BeginLocal / MoveLocal / EndLocal）。</para>
     /// </summary>
-    internal sealed class ZhishiHoist : IDeviceBehavior, IScannedDevice, ICargoHolder, IOperationStatus
+    internal sealed class ZhishiHoist : IDeviceBehavior, IScannedDevice, ICargoHolder, IOperationStatus, IFieldEditable
     {
         private const int DockMs = 500;                 // 提升机已在本层时，从呼叫到"对接到位 + 允许"的应答时间（老代码 2 个周期）
         private static uint _localSequence = 100000;    // 输送线 PLC 的搬运号段，不与 WCS 的 1001–30000 冲突
@@ -453,6 +453,34 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
         }
 
         // ===== 交互层 =====
+
+        // yzc 字段表页手改：和提升机表格里能改的一致（当前层走 ForceLayer，取值 1..层数）
+        private static readonly string[] Editable = { "model", "warnType", "cargo", "vehicle", "currentLayer", "warnCode" };
+
+        public System.Collections.Generic.IReadOnlyCollection<string> EditableFields => Editable;
+
+        public bool TrySetField(string field, long value, out string error)
+        {
+            error = null;
+            switch (field)
+            {
+                case "model": Model = (int)value; break;
+                case "warnType": WarnType = (int)value; break;
+                case "cargo": Cargo = (int)value; break;
+                case "vehicle": Vehicle = (int)value; break;
+                case "warnCode": WarnCode = (int)value; break;
+                case "currentLayer":
+                    if (value < 1 || value > LayerCount)
+                    {
+                        error = $"层号要填 1-{LayerCount}";
+                        return false;
+                    }
+                    ForceLayer((int)value);
+                    break;
+                default: error = $"{field} 不能手改"; return false;
+            }
+            return true;
+        }
 
         public object Get(string name) => name switch
         {

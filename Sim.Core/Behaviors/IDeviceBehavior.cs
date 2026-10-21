@@ -31,4 +31,17 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
         /// <summary>事件名 + 参数（arrive / leave 带码值或货位，lift / lower，warn 带说明）</summary>
         event Action<string, object> Raised;
     }
+
+    /// <summary>
+    /// 字段表页手改用：行为类声明哪些反馈字段（字段表里的名字）可以直接改，改的是行为类自己的状态，下一次刷反馈就带出去。
+    /// 在设备锁里调（走宿主的 Update），界面不直接碰寄存器。
+    /// </summary>
+    internal interface IFieldEditable
+    {
+        /// <summary>可手改的反馈字段名</summary>
+        System.Collections.Generic.IReadOnlyCollection<string> EditableFields { get; }
+
+        /// <summary>改一个字段；值不合法返回 false 并给出原因</summary>
+        bool TrySetField(string field, long value, out string error);
+    }
 }

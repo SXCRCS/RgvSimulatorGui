@@ -14,7 +14,7 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
     /// 位置分两个：实际位置（<see cref="Location"/> + <see cref="Tier"/>，决定怎么走）和上报位置（反馈里的 location）。
     /// 码值定位下两者的码值总是相同；车随提升机升降时只有实际层变（<c>carry</c>），轿厢共用码按实际层反查货位。
     /// </remarks>
-    internal sealed class ZhishiRgv : IDeviceBehavior, ICargoHolder
+    internal sealed class ZhishiRgv : IDeviceBehavior, ICargoHolder, IFieldEditable
     {
         private enum Phase { Idle, Accepting, Busy }
 
@@ -295,6 +295,32 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
             feedback["chargeOn"] = ChargeOn;
             feedback["chargeOk"] = ChargeOk;
             feedback["pallet"] = Pallet;
+        }
+
+        // yzc 字段表页手改：和车表格里能改的一致（码值经 SetLocation 反查层）
+        private static readonly string[] Editable = { "work", "location", "battery", "warnType", "warnCode", "middle", "lift", "turn", "chargeOn", "chargeOk", "pallet" };
+
+        public System.Collections.Generic.IReadOnlyCollection<string> EditableFields => Editable;
+
+        public bool TrySetField(string field, long value, out string error)
+        {
+            error = null;
+            switch (field)
+            {
+                case "work": Work = value != 0; break;
+                case "location": SetLocation((int)value); break;
+                case "battery": Battery = (int)value; break;
+                case "warnType": WarnType = (int)value; break;
+                case "warnCode": WarnCode = (int)value; break;
+                case "middle": Middle = value != 0; break;
+                case "lift": Lift = value != 0; break;
+                case "turn": Turn = value != 0; break;
+                case "chargeOn": ChargeOn = value != 0; break;
+                case "chargeOk": ChargeOk = value != 0; break;
+                case "pallet": SetLoaded(value != 0); break;
+                default: error = $"{field} 不能手改"; return false;
+            }
+            return true;
         }
 
         public object Get(string name) => name switch

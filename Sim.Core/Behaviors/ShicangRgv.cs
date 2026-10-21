@@ -83,7 +83,7 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
     /// 平时相同；车随提升机升降时（<c>carry</c>）只有实际层变，上报层不变，车开出去走第一格时上报层跟上实际层。
     /// 成员由设备宿主在同一把锁里读写（界面手改也经宿主）。
     /// </remarks>
-    internal sealed class ShicangRgv : IDeviceBehavior
+    internal sealed class ShicangRgv : IDeviceBehavior, IFieldEditable
     {
         // 命令状态（RCS 注释：1 接收成功 2 校验成功 3 执行中 4 成功完成 5 校验失败 6 执行失败）
         public const int STATE_ACCEPTED = 1, STATE_CHECKED = 2, STATE_RUNNING = 3, STATE_DONE = 4, STATE_CHECK_FAIL = 5, STATE_EXEC_FAIL = 6;
@@ -652,6 +652,41 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
         }
 
         // ===== 交互层 =====
+
+        // yzc 字段表页手改：状态位、电量、故障码、位置（Bay / Row / Tier 同时改实际层）
+        private static readonly string[] Editable =
+        {
+            "Bay", "Row", "Tier", "BatteryStatus", "PalletState", "ControlMode", "FaultState", "EStop", "MotionStatus",
+            "ChargeStatus", "TowardX", "CallBackStatus", "CyclicDischarge", "FaultCode1", "FaultCode2", "Weight"
+        };
+
+        public System.Collections.Generic.IReadOnlyCollection<string> EditableFields => Editable;
+
+        public bool TrySetField(string field, long value, out string error)
+        {
+            error = null;
+            switch (field)
+            {
+                case "Bay": Bay = (int)value; break;
+                case "Row": Row = (int)value; break;
+                case "Tier": Tier = _actualTier = (int)value; break;
+                case "BatteryStatus": Battery = (int)value; break;
+                case "PalletState": Pallet = value != 0; break;
+                case "ControlMode": Auto = value != 0; break;
+                case "FaultState": Normal = value != 0; break;
+                case "EStop": EStop = value != 0; break;
+                case "MotionStatus": Moving = value != 0; break;
+                case "ChargeStatus": Charging = value != 0; break;
+                case "TowardX": TowardX = value != 0; break;
+                case "CallBackStatus": CallBack = value != 0; break;
+                case "CyclicDischarge": CyclicDischarge = value != 0; break;
+                case "FaultCode1": FaultCode1 = (uint)value; break;
+                case "FaultCode2": FaultCode2 = (uint)value; break;
+                case "Weight": Weight = (int)value; break;
+                default: error = $"{field} 不能手改"; return false;
+            }
+            return true;
+        }
 
         public object Get(string name) => name switch
         {
