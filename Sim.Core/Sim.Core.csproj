@@ -17,7 +17,7 @@
 
 	<ItemGroup>
 	  <!-- 协议字段表等配置（在模拟器工程的 config 下），随 Core 复制到引用方的输出目录 config\ 下 -->
-	  <None Include="..\config\**\*.json" Link="config\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+	  <None Include="..\config\**\*.json;..\config\**\*.csv" Link="config\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
 	</ItemGroup>
 
 	<ItemGroup>

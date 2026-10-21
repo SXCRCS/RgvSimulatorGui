@@ -29,7 +29,7 @@ namespace Kean.Tools.RgvSimulatorGui
         private readonly List<ConveyorDevice> _conveyorDevices = new();   // 当前 OPC 服务器上的设备（运行态）
         private List<ConveyorDevice> _importedConveyors;                  // 剪贴板导入的设备表；null = 按参数生成
         private ConveyorOpcServer _conveyorServer;
-        private readonly ICodeMap _map = new RgvTrackMap();   // 重庆码表（阶段 3 换成导入的地图）
+        private readonly ICodeMap _map = SimProject.Current?.Map;   // 货位地图（project.json 的 cells.csv）
         private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(250) };
         private readonly bool _autoStart;
         private int _appliedStep = 1000, _appliedWorkDur = 1500;
@@ -89,11 +89,16 @@ namespace Kean.Tools.RgvSimulatorGui
                 ApplyAppearance();
                 // FluentWindow 加载背景材质时会把强调色刷回系统色，等首帧渲染完再套一次方案
                 Dispatcher.BeginInvoke(new Action(ApplyAppearance), DispatcherPriority.ContextIdle);
+                if (SimProject.Current?.Start.Count > 0)
+                {
+                    LocationsBox.Text = string.Join(",", SimProject.Current.Start.Values);   // project.json 的 start 作"初始码值"默认值
+                }
                 if (_autoStart)
                 {
                     StartCars();
                 }
                 Log($"日志文件：{LogFile}（窗口里只留最近一段，完整的在这个文件里）");
+                LogProject();
                 Log(Trace.MessageTrace.Enabled
                     ? $"报文追踪：{Trace.MessageTrace.Folder}\\日期\\设备号.jsonl（字段表 {Protocol.ProtocolCatalog.Current?.Folder}）"
                     : "报文追踪已关闭（--no-trace）");
@@ -438,6 +443,12 @@ namespace Kean.Tools.RgvSimulatorGui
         /// <summary>起一台车并加进表格；失败返回 null，已启动的车不受影响</summary>
         private CarVm AddCar(int device, IPAddress address, int port, byte unit, ushort location)
         {
+            // yzc 车的初始位置不在货位地图上：这台车拒绝启动
+            if (_map == null || !_map.TryLocate(location, 0, out _))
+            {
+                Log($"车{device} 初始码值 {location} 不在货位地图上，拒绝启动");
+                return null;
+            }
             var table = Protocol.ProtocolCatalog.Current.ZhishiRgv;
             var slave = new ModbusTcpSlave(port, unit, address);
             slave.AttachTrace(Trace.DeviceTracer.Create(device, table));
@@ -553,9 +564,9 @@ namespace Kean.Tools.RgvSimulatorGui
                 Log("位置码值要填数字");
                 return;
             }
-            if (!_map.TryLocate(value, 0, out _))
+            if (_map?.TryLocate(value, 0, out _) != true)
             {
-                Log($"码值 {value} 不在轨道表里（货位会显示为 ?），仍按要求写入");
+                Log($"码值 {value} 不在货位地图上（货位会显示为 ?），仍按要求写入");
             }
             car.Location = value;
         }
@@ -1317,6 +1328,22 @@ namespace Kean.Tools.RgvSimulatorGui
             return list;
         }
 
+        /// <summary>启动时记一下项目配置：摘要、监听端点来源、提示项</summary>
+        private void LogProject()
+        {
+            var project = SimProject.Current;
+            if (project == null)
+            {
+                return;
+            }
+            Log($"{project.Summary()}（{project.FilePath}）");
+            Log(project.AppsettingsPath != null ? $"监听端点取自 {project.AppsettingsPath}" : "监听端点：没找到 RCS 的 appsettings.json");
+            foreach (var warning in project.Warnings)
+            {
+                Log($"项目配置提示：{warning}");
+            }
+        }
+
         private static int ParseInt(string text, int fallback) =>
             int.TryParse((text ?? "").Trim(), out var value) ? value : fallback;
 
@@ -1348,7 +1375,7 @@ namespace Kean.Tools.RgvSimulatorGui
             while (values.Count < count)
             {
                 int next = values[^1] + 1;
-                while (next <= ushort.MaxValue && !_map.TryLocate(next, 0, out _))
+                while (next <= ushort.MaxValue && _map?.TryLocate(next, 0, out _) == false)
                 {
                     next++;
                 }

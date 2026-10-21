@@ -1,0 +1,313 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+
+namespace Kean.Tools.RgvSimulatorGui.World
+{
+    /// <summary>devices.json 里的一台设备，加上按 project.json 匹配出的行为类、字段表和监听端点</summary>
+    internal sealed record ProjectDevice(
+        int Id, string Type, string Connection, string Server,
+        string Behavior, string Protocol, string Endpoint, JsonObject Params);
+
+    /// <summary>输送线 ⇄ 提升机对接（库里没有，project.json 手写）</summary>
+    internal sealed record Dock(int Hoist, int Tier, string Side, int Conveyor);
+
+    /// <summary>
+    /// 项目配置 project.json（设计文档第 6 节）：货位地图、设备清单、行为匹配、参数、sharedCodes、docks、车的初始位置；
+    /// 监听端点读 RCS 的 appsettings.json（Connections 段：server 名 → 地址）。
+    /// 加载不抛异常：问题分成 Errors（有就拒绝启动）和 Warnings（只提示）。
+    /// </summary>
+    internal sealed class SimProject
+    {
+        private static readonly JsonDocumentOptions JsonOptions = new()
+        {
+            CommentHandling = JsonCommentHandling.Skip,
+            AllowTrailingCommas = true
+        };
+
+        /// <summary>界面用的当前项目（App 启动时加载）</summary>
+        public static SimProject Current { get; set; }
+
+        public static string DefaultPath => Path.Combine(AppContext.BaseDirectory, "config", "chongqing", "project.json");
+
+        public string FilePath { get; private set; }
+        public string Name { get; private set; }
+        public CellMap Map { get; private set; }
+        public IReadOnlyList<ProjectDevice> Devices { get; private set; } = Array.Empty<ProjectDevice>();
+        public string AppsettingsPath { get; private set; }
+        public int OpcNamespace { get; private set; } = 3;
+        public string NodeTemplate { get; private set; } = "{server}.{tag}";
+
+        /// <summary>行为类名 → 参数（如 ZhishiRgv → { stepMs, workMs, busyHoldMs }）</summary>
+        public Dictionary<string, JsonObject> Params { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        public Dictionary<int, int?> SharedCodes { get; } = new();
+        public List<Dock> Docks { get; } = new();
+
+        /// <summary>车号 → 初始码值（project.json 的 start，已换算成码值）</summary>
+        public SortedDictionary<int, int> Start { get; } = new();
+
+        public List<string> Rules { get; } = new();
+        public List<string> Errors { get; } = new();
+        public List<string> Warnings { get; } = new();
+        public bool Ok => Errors.Count == 0;
+
+        public static SimProject Load(string path = null)
+        {
+            path = Path.GetFullPath(path ?? DefaultPath);
+            var project = new SimProject { FilePath = path };
+            try
+            {
+                project.LoadCore(path);
+            }
+            catch (Exception ex)
+            {
+                project.Errors.Add($"{Path.GetFileName(path)} 读不了：{ex.Message}");
+            }
+            return project;
+        }
+
+        private void LoadCore(string path)
+        {
+            string folder = Path.GetDirectoryName(path);
+            var root = JsonNode.Parse(File.ReadAllText(path), documentOptions: JsonOptions)?.AsObject()
+                       ?? throw new InvalidDataException("不是 JSON 对象");
+            Name = (string)root["project"] ?? Path.GetFileName(folder);
+
+            if (root["opcua"] is JsonObject opc)
+            {
+                OpcNamespace = (int?)opc["namespaceIndex"] ?? OpcNamespace;
+                NodeTemplate = (string)opc["nodeTemplate"] ?? NodeTemplate;
+            }
+            if (root["params"] is JsonObject parameters)
+            {
+                foreach (var (behavior, value) in parameters)
+                {
+                    if (value is JsonObject obj)
+                    {
+                        Params[behavior] = obj;
+                    }
+                }
+            }
+            if (root["sharedCodes"] is JsonObject shared)
+            {
+                foreach (var (key, value) in shared)
+                {
+                    if (!int.TryParse(key, out int hoist))
+                    {
+                        Errors.Add($"sharedCodes 的键 {key} 不是提升机号");
+                        continue;
+                    }
+                    SharedCodes[hoist] = value == null ? null : (int?)value;
+                }
+            }
+            if (root["rules"] is JsonArray rules)
+            {
+                Rules.AddRange(rules.Select(r => (string)r).Where(r => !string.IsNullOrWhiteSpace(r)));
+            }
+
+            // 设备清单 + 行为匹配 + 监听端点
+            var devices = LoadDevices(Resolve(folder, (string)root["devices"] ?? "devices.json"));
+            var connections = LoadConnections(folder, (string)root["rcsAppsettings"]);
+            var behaviors = (root["behaviors"] as JsonArray)?.OfType<JsonObject>().ToList() ?? new List<JsonObject>();
+            Devices = devices.Select(d => Match(d, behaviors, connections)).ToList();
+
+            // 货位地图（提升机车位缺层按 devices.json 里的提升机查）
+            var hoists = Devices.Where(d => string.Equals(d.Type, "Elevator", StringComparison.OrdinalIgnoreCase)).Select(d => d.Id).ToList();
+            Map = CellMap.Load(Resolve(folder, (string)root["cells"] ?? "cells.csv"), SharedCodes, hoists, Errors);
+
+            LoadDocks(root["docks"] as JsonArray);
+            LoadStart(root["start"] as JsonObject);
+        }
+
+        private List<(int Id, string Type, JsonObject Params)> LoadDevices(string path)
+        {
+            var list = new List<(int, string, JsonObject)>();
+            if (!File.Exists(path))
+            {
+                Errors.Add($"设备清单不存在：{path}");
+                return list;
+            }
+            var array = JsonNode.Parse(File.ReadAllText(path), documentOptions: JsonOptions) as JsonArray
+                        ?? throw new InvalidDataException($"{Path.GetFileName(path)} 应为 JSON 数组");
+            foreach (var item in array.OfType<JsonObject>())
+            {
+                int id = (int?)item["id"] ?? 0;
+                if (id == 0)
+                {
+                    Warnings.Add($"{Path.GetFileName(path)} 有一项没有 id，已跳过");
+                    continue;
+                }
+                list.Add((id, (string)item["type"] ?? "", item["params"] as JsonObject ?? new JsonObject()));
+            }
+            foreach (var dup in list.GroupBy(d => d.Item1).Where(g => g.Count() > 1))
+            {
+                Warnings.Add($"设备号 {dup.Key} 重复 {dup.Count()} 次");
+            }
+            return list;
+        }
+
+        /// <summary>appsettings.json 的 Connections 段：(Modbus|OpcUa, server 名) → 地址</summary>
+        private Dictionary<(string Kind, string Server), string> LoadConnections(string folder, string relative)
+        {
+            var result = new Dictionary<(string, string), string>(new KindServerComparer());
+            if (string.IsNullOrWhiteSpace(relative))
+            {
+                Warnings.Add("project.json 没有 rcsAppsettings，监听端点取不到");
+                return result;
+            }
+            string path = Resolve(folder, relative);
+            if (!File.Exists(path))
+            {
+                // yzc 输出目录里的 project.json 按相对路径找不到 RCS 源码：沿上级目录找同样的尾部路径（如 SXC_CQ/RCS.Presentation.Rest/appsettings.json）
+                string tail = string.Join(Path.DirectorySeparatorChar, relative.Replace('\\', '/').Split('/').SkipWhile(p => p == ".." || p == "."));
+                path = null;
+                for (var dir = new DirectoryInfo(folder); dir != null && path == null; dir = dir.Parent)
+                {
+                    string candidate = Path.Combine(dir.FullName, tail);
+                    if (File.Exists(candidate))
+                    {
+                        path = candidate;
+                    }
+                }
+            }
+            if (path == null)
+            {
+                Warnings.Add($"RCS 的 appsettings.json 找不到（{relative}），监听端点取不到");
+                return result;
+            }
+            AppsettingsPath = path;
+            var root = JsonNode.Parse(File.ReadAllText(path), documentOptions: JsonOptions);
+            if (root?["Connections"] is not JsonObject sections)
+            {
+                Warnings.Add($"{path} 没有 Connections 段");
+                return result;
+            }
+            foreach (var (kind, section) in sections)
+            {
+                if (section is JsonObject servers)
+                {
+                    foreach (var (server, address) in servers)
+                    {
+                        result[(kind, server)] = (string)address;
+                    }
+                }
+            }
+            return result;
+        }
+
+        private ProjectDevice Match((int Id, string Type, JsonObject Params) device, List<JsonObject> behaviors,
+            Dictionary<(string, string), string> connections)
+        {
+            string connection = (string)device.Params["connection"] ?? "";
+            string server = (string)device.Params["server"] ?? "";
+            string behavior = null, protocol = null;
+            foreach (var rule in behaviors)
+            {
+                // yzc 行为匹配：match 里每一项都要满足（| 分隔可选值，* 通配），取第一条匹配的
+                if (rule["match"] is JsonObject match && match.All(m => Like(m.Key switch
+                    {
+                        "connection" => connection,
+                        "type" => device.Type,
+                        _ => (string)device.Params[m.Key] ?? ""
+                    }, (string)m.Value)))
+                {
+                    behavior = (string)rule["behavior"];
+                    protocol = (string)rule["protocol"];
+                    break;
+                }
+            }
+            string endpoint = null;
+            if (behavior != null && server.Length > 0)
+            {
+                string kind = connection.Contains("Modbus", StringComparison.OrdinalIgnoreCase) ? "Modbus" : "OpcUa";
+                if (!connections.TryGetValue((kind, server), out endpoint) && AppsettingsPath != null)
+                {
+                    Warnings.Add($"设备 {device.Id}（{behavior}）的 server「{server}」在 appsettings 的 Connections:{kind} 里没有");
+                }
+            }
+            return new ProjectDevice(device.Id, device.Type, connection, server, behavior, protocol, endpoint, device.Params);
+        }
+
+        private void LoadDocks(JsonArray docks)
+        {
+            foreach (var item in docks?.OfType<JsonObject>() ?? Enumerable.Empty<JsonObject>())
+            {
+                var dock = new Dock((int?)item["hoist"] ?? 0, (int?)item["tier"] ?? 0, (string)item["side"] ?? "", (int?)item["conveyor"] ?? 0);
+                Docks.Add(dock);
+                if (!Devices.Any(d => d.Id == dock.Hoist && string.Equals(d.Type, "Elevator", StringComparison.OrdinalIgnoreCase)))
+                {
+                    Errors.Add($"docks：提升机 {dock.Hoist} 不在设备清单里");
+                }
+                if (!Devices.Any(d => d.Id == dock.Conveyor && string.Equals(d.Type, "Conveyor", StringComparison.OrdinalIgnoreCase)))
+                {
+                    Errors.Add($"docks：输送线 {dock.Conveyor} 不在设备清单里");
+                }
+                if (Map != null && !Map.Tiers.Contains(dock.Tier))
+                {
+                    Errors.Add($"docks：提升机 {dock.Hoist} 的第 {dock.Tier} 层不在地图上");
+                }
+            }
+        }
+
+        private void LoadStart(JsonObject start)
+        {
+            foreach (var (key, value) in start ?? new JsonObject())
+            {
+                if (!int.TryParse(key, out int device))
+                {
+                    Errors.Add($"start 的键 {key} 不是车号");
+                    continue;
+                }
+                // yzc 车的初始位置：货位编码（01-03-13）或码值都行，不在图上拒绝启动
+                string text = value?.ToString() ?? "";
+                Cell cell = null;
+                bool found = Map != null && (int.TryParse(text, out int code) ? Map.TryGetCell(code, 0, out cell) : Map.TryGetCell(text, out cell));
+                if (!found)
+                {
+                    Errors.Add($"start：车 {device} 的初始位置 {text} 不在图上");
+                    continue;
+                }
+                Start[device] = cell.Code;
+                if (!Devices.Any(d => d.Id == device && d.Behavior != null))
+                {
+                    Warnings.Add($"start：车 {device} 不在设备清单里（或没有匹配的行为类）");
+                }
+            }
+        }
+
+        /// <summary>一行摘要，界面日志用</summary>
+        public string Summary()
+        {
+            var simulated = Devices.Where(d => d.Behavior != null).GroupBy(d => d.Behavior).Select(g => $"{g.Key} {g.Count()}");
+            return $"项目 {Name}：货位 {Map?.Cells.Count ?? 0} 格（{Map?.Tiers.Count ?? 0} 层），设备 {Devices.Count} 台，"
+                   + $"模拟 {Devices.Count(d => d.Behavior != null)} 台（{string.Join("、", simulated)}）";
+        }
+
+        private static string Resolve(string folder, string relative) => Path.GetFullPath(Path.Combine(folder, relative));
+
+        /// <summary>value 是否匹配 pattern：| 分隔多个可选值，* 通配任意字符，不分大小写</summary>
+        internal static bool Like(string value, string pattern)
+        {
+            if (pattern == null)
+            {
+                return false;
+            }
+            return pattern.Split('|').Any(p => Regex.IsMatch(value ?? "",
+                "^" + Regex.Escape(p.Trim()).Replace("\\*", ".*") + "$", RegexOptions.IgnoreCase));
+        }
+
+        private sealed class KindServerComparer : IEqualityComparer<(string Kind, string Server)>
+        {
+            public bool Equals((string Kind, string Server) x, (string Kind, string Server) y) =>
+                string.Equals(x.Kind, y.Kind, StringComparison.OrdinalIgnoreCase) && string.Equals(x.Server, y.Server, StringComparison.OrdinalIgnoreCase);
+
+            public int GetHashCode((string Kind, string Server) obj) =>
+                HashCode.Combine(obj.Kind?.ToUpperInvariant(), obj.Server?.ToUpperInvariant());
+        }
+    }
+}

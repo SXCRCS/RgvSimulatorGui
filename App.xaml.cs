@@ -10,7 +10,8 @@ namespace Kean.Tools.RgvSimulatorGui
     /// <summary>
     /// 四向车 / 提升机 / 输送线模拟器的可视化外壳（WPF）。
     /// 协议、行为、传输、追踪在 Sim.Core（子目录 Sim.Core），本工程只做界面（提升机、输送线阶段 4 再迁进 Core）。
-    /// 命令行：--start 自动起车；--no-trace 关追踪；--scenario 文件 按用例 sim 段建设备；--control 端口 本机控制口（故障注入）。
+    /// 命令行：--start 自动起车；--no-trace 关追踪；--scenario 文件 按用例 sim 段建设备；--control 端口 本机控制口（故障注入）；
+    /// --project 文件 项目配置（缺省 config\chongqing\project.json）。
     /// </summary>
     public partial class App : Application
     {
@@ -29,8 +30,19 @@ namespace Kean.Tools.RgvSimulatorGui
                 Shutdown(1);
                 return;
             }
-            Trace.MessageTrace.Enabled = e.Args?.Any(a => string.Equals(a, "--no-trace", StringComparison.OrdinalIgnoreCase)) != true;
             var args = e.Args ?? Array.Empty<string>();
+            // yzc 项目配置（货位地图、设备清单）加载时校验：编码重复、非共用码重复、初始位置不在图上、提升机车位缺层，有错就拒绝启动
+            var project = World.SimProject.Load(Option(args, "--project"));
+            if (!project.Ok)
+            {
+                MessageBox.Show($"项目配置校验不通过，模拟器不启动：{project.FilePath}{Environment.NewLine}{Environment.NewLine}"
+                    + string.Join(Environment.NewLine, project.Errors.Take(30)),
+                    "RGV 模拟器", MessageBoxButton.OK, MessageBoxImage.Error);
+                Shutdown(1);
+                return;
+            }
+            World.SimProject.Current = project;
+            Trace.MessageTrace.Enabled = args.Any(a => string.Equals(a, "--no-trace", StringComparison.OrdinalIgnoreCase)) != true;
             bool autoStart = args.Any(a => string.Equals(a, "--start", StringComparison.OrdinalIgnoreCase));
             // yzc 不点界面也能用：--scenario 用例文件（取 sim 段）建设备，--control 端口开本机控制口做故障注入
             JsonObject scenario = null;

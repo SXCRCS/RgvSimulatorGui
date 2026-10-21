@@ -1,0 +1,36 @@
+// 重庆项目配置（设计文档第 6 节）。cells.csv、devices.json 由同目录 export.sql 从本地瀚高库只读导出。
+{
+  "project": "chongqing",
+  // 读 Connections 段：server 名 → 监听地址。相对本文件；在输出目录里找不到时沿上级目录找 SXC_CQ/RCS.Presentation.Rest/appsettings.json
+  "rcsAppsettings": "../../../../SXC_CQ/RCS.Presentation.Rest/appsettings.json",
+  "cells": "cells.csv",
+  "devices": "devices.json",
+  "opcua": { "namespaceIndex": 3, "nodeTemplate": "{server}.{tag}" },             // 迁就 RCS 写死的 ns=3
+  "behaviors": [
+    { "match": { "connection": "ModbusVehicalConnection" }, "behavior": "ZhishiRgv",   "protocol": "zhishi-rgv-1.1" },
+    { "match": { "connection": "SiemensPlcVehical*" },      "behavior": "ShicangRgv",  "protocol": "shicang-rgv" },
+    { "match": { "type": "Elevator" },                      "behavior": "ZhishiHoist", "protocol": "zhishi-hoist-2.3" },
+    { "match": { "type": "Conveyor" },                      "behavior": "PlcConveyor", "protocol": "plc-conveyor-10b" },
+    { "match": { "type": "Scanner|SafetyDoor" },            "behavior": "Passive" }
+  ],
+  "params": {
+    "ZhishiRgv":  { "stepMs": 200,  "workMs": 300,  "busyHoldMs": 600 },
+    "ShicangRgv": { "stepMs": 1000, "workMs": 1500, "acceptHoldMs": 300, "bufferHoldMs": 500 }
+  },
+  // 轿厢实体码值，待用户确认；为 null 时沿用库里各层车位的码值（13001：1/2/3，13002：4/5/6）
+  "sharedCodes": { "13001": null, "13002": null },
+  // 输送线 ⇄ 提升机对接，库里没有，手写
+  "docks": [
+    { "hoist": 13001, "tier": 1, "side": "rack",  "conveyor": 12011 },
+    { "hoist": 13001, "tier": 2, "side": "rack",  "conveyor": 12012 },
+    { "hoist": 13001, "tier": 3, "side": "rack",  "conveyor": 12013 },
+    { "hoist": 13001, "tier": 1, "side": "floor", "conveyor": 12010 },
+    { "hoist": 13002, "tier": 1, "side": "rack",  "conveyor": 12021 },
+    { "hoist": 13002, "tier": 2, "side": "rack",  "conveyor": 12022 },
+    { "hoist": 13002, "tier": 3, "side": "rack",  "conveyor": 12023 },
+    { "hoist": 13002, "tier": 1, "side": "floor", "conveyor": 12019 }
+  ],
+  // 交互规则（阶段 4 加）："rules": ["../rules/standard.json", "rules.json"]
+  // 车的初始位置（货位编码或码值），可选；界面"初始码值"框的默认值
+  "start": { "1001": "01-01-01" }
+}
