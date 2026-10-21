@@ -45,6 +45,16 @@ namespace Kean.Tools.RgvSimulatorGui.Protocol
         public ProtocolTable ZhishiHoist { get; private set; }
         public ProtocolTable PlcConveyor { get; private set; }
 
+        /// <summary>按名字（project.json behaviors 里的 protocol）找字段表；没有返回 null</summary>
+        public ProtocolTable Find(string name) => name switch
+        {
+            ZhishiRgvName => ZhishiRgv,
+            ShicangRgvName => ShicangRgv,
+            ZhishiHoistName => ZhishiHoist,
+            PlcConveyorName => PlcConveyor,
+            _ => null
+        };
+
         /// <summary>缺省目录：程序目录下的 config/protocols（工程里的 config 随编译复制过去）</summary>
         public static string DefaultFolder => Path.Combine(AppContext.BaseDirectory, "config", "protocols");
 

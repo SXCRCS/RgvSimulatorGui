@@ -410,7 +410,10 @@ namespace Kean.Tools.RgvSimulatorGui.World
             string endpoint = null;
             if (behavior != null && server.Length > 0)
             {
-                string kind = connection.Contains("Modbus", StringComparison.OrdinalIgnoreCase) ? "Modbus" : "OpcUa";
+                // yzc 传输方式取字段表的 transport（modbus / opcua）；没有字段表（被动设备）按 OPC；字段表没加载时才按连接名猜
+                var table = Protocol.ProtocolCatalog.Current?.Find(protocol);
+                string kind = table != null ? (table.IsModbus ? "Modbus" : "OpcUa")
+                    : protocol != null && Protocol.ProtocolCatalog.Current == null && connection.Contains("Modbus", StringComparison.OrdinalIgnoreCase) ? "Modbus" : "OpcUa";
                 if (!connections.TryGetValue((kind, server), out endpoint) && AppsettingsPath != null)
                 {
                     Warnings.Add($"设备 {device.Id}（{behavior}）的 server「{server}」在 appsettings 的 Connections:{kind} 里没有");
