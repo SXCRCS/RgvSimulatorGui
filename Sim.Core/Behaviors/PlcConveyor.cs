@@ -38,7 +38,7 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
 
         public int DeviceId;
         public string Project;                   // 归属项目（追踪文件名用）；null = 手工建的
-        public Protocol.ProtocolTable Table;     // 字段表（project.json 的 protocol）；null = 按 plc-conveyor-10b 的固定偏移
+        public Protocol.ProtocolTable Table;     // 字段表（project.json 的 protocol）；null = 用 plc-conveyor-10b
         public string Server = "S7 connection_20";
         public string ReadTag = "DB2.0,b,10";
         public string WriteTag = "DB1.0,b,10";
@@ -61,7 +61,6 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
         public bool Reserved;                    // 被交接预约为接货端：不接别的货、不接 WCS 指令、不允许放货
         public bool InTransfer;                  // 正在交接（向提升机送货 / 从提升机接货）
         public string Note;                      // 状态说明（界面），null = 无
-        public bool CargoDirty;                  // 界面兼容：有变化要推（推送时按帧比较，已不依赖它）
         public int Writes;
         public string LastWrite = "-";
         public byte[] LastWrittenBytes;
@@ -120,22 +119,13 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
             };
         }
 
-        /// <summary>按 RCS 的取法编反馈帧（长度按读标签）</summary>
+        /// <summary>按字段表编反馈帧（长度取字段表和读标签里大的那个）；没指定字段表用 plc-conveyor-10b</summary>
         public byte[] BuildFrame()
         {
-            if (Table != null)
-            {
-                // yzc 按字段表编反馈帧（plc-conveyor-10b 与下面的固定偏移逐字节一致，阶段 1 已对拍）
-                var encoded = new byte[Math.Max(Table.Feedback.FrameBytes, FrameLength)];
-                Table.Feedback.EncodeInto(encoded, FeedbackFields());
-                return encoded;
-            }
-            var frame = new byte[Math.Max(10, FrameLength)];
-            frame[1] = State;
-            frame[2] = (byte)(Instruction >> 8);
-            frame[3] = (byte)(Instruction & 0xFF);
-            frame[4] = Sensor;
-            frame[6] = Action;
+            var table = Table ?? Protocol.ProtocolCatalog.Current?.PlcConveyor
+                        ?? throw new InvalidOperationException("没有加载字段表，编不了输送线反馈帧");
+            var frame = new byte[Math.Max(table.Feedback.FrameBytes, FrameLength)];
+            table.Feedback.EncodeInto(frame, FeedbackFields());
             return frame;
         }
 

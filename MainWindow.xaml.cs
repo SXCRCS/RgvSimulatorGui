@@ -29,7 +29,6 @@ namespace Kean.Tools.RgvSimulatorGui
         private List<PlcConveyor> _importedConveyors;                     // 剪贴板导入的设备表；null = 按参数生成
         private readonly List<ConveyorGroup> _conveyorGroups = new();     // 在跑的输送线 OPC 服务器（每个项目 / 端口一台）
         private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(250) };
-        private readonly bool _autoStart;
         private int _appliedStep = 1000, _appliedWorkDur = 1500;
 
         /// <summary>一台输送线 OPC 服务器（一个端口）和它上面的设备；阶段 6 起按项目 / 端口可以有多台</summary>
@@ -80,9 +79,8 @@ namespace Kean.Tools.RgvSimulatorGui
         private AccentScheme _scheme = Schemes[0];
         private ApplicationTheme _theme = ApplicationTheme.Light;
 
-        public MainWindow(bool autoStart = false)
+        public MainWindow()
         {
-            _autoStart = autoStart;
             InitializeComponent();
             // yzc 交互层按项目各建一个：设备启动时登记进自己项目的交互层，规则不跨项目
             InitWorlds();
@@ -108,13 +106,9 @@ namespace Kean.Tools.RgvSimulatorGui
                 {
                     LocationsBox.Text = string.Join(",", start.Values);   // project.json 的 start 作"初始码值"默认值
                 }
-                if (_autoStart)
+                if (Scenario == null)
                 {
-                    StartCars();
-                }
-                else if (Scenario == null)
-                {
-                    // yzc 不是回放（--scenario）也没给 --start：按各项目的 project.json 自动建好全部设备
+                    // yzc 不是回放（--scenario）：按各项目的 project.json 自动建好全部设备
                     _ = BuildProjectsAsync();
                 }
                 Log($"日志文件：{LogFile}（窗口里只留最近一段，完整的在这个文件里）");

@@ -33,8 +33,6 @@ namespace Kean.Tools.RgvSimulatorGui.World
         /// <summary>本项目的交互层（界面按项目建，设备启动时登记进来；规则不跨项目）</summary>
         public Interactions.SimWorld World { get; set; }
 
-        public static string DefaultPath => Path.Combine(AppContext.BaseDirectory, "config", "chongqing", "project.json");
-
         public string FilePath { get; private set; }
         public string Name { get; private set; }
         public CellMap Map { get; private set; }
@@ -74,9 +72,9 @@ namespace Kean.Tools.RgvSimulatorGui.World
         public DateTime? SnapshotTime { get; private set; }
 
         /// <param name="offline">--offline：只用快照，不连库（回放一律走离线）</param>
-        public static SimProject Load(string path = null, bool offline = false)
+        public static SimProject Load(string path, bool offline = false)
         {
-            path = Path.GetFullPath(path ?? DefaultPath);
+            path = Path.GetFullPath(path);
             var project = new SimProject { FilePath = path };
             try
             {

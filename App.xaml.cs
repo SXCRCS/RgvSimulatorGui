@@ -10,7 +10,7 @@ namespace Kean.Tools.RgvSimulatorGui
     /// <summary>
     /// 四向车 / 提升机 / 输送线模拟器的可视化外壳（WPF）。
     /// 协议、行为、传输、追踪在 Sim.Core（子目录 Sim.Core），本工程只做界面（提升机、输送线阶段 4 再迁进 Core）。
-    /// 命令行：--start 自动起车；--no-trace 关追踪；--scenario 文件 按用例 sim 段建设备；--control 端口 本机控制口（故障注入）；
+    /// 命令行：--no-trace 关追踪；--scenario 文件 按用例 sim 段建设备；--control 端口 本机控制口（故障注入）；
     /// --project 文件 项目配置，可给多个同时跑（缺省重庆 + 合肥；有 --scenario 时缺省只加载重庆）；--offline 只用快照、不连 RCS 库（回放一律走离线）。
     /// </summary>
     public partial class App : Application
@@ -59,7 +59,6 @@ namespace Kean.Tools.RgvSimulatorGui
             }
             World.ProjectSet.Current = projects;
             Trace.MessageTrace.Enabled = args.Any(a => string.Equals(a, "--no-trace", StringComparison.OrdinalIgnoreCase)) != true;
-            bool autoStart = args.Any(a => string.Equals(a, "--start", StringComparison.OrdinalIgnoreCase));
             // yzc 不点界面也能用：--scenario 用例文件（取 sim 段）建设备，--control 端口开本机控制口做故障注入
             JsonObject scenario = null;
             string scenarioPath = Option(args, "--scenario");
@@ -82,7 +81,7 @@ namespace Kean.Tools.RgvSimulatorGui
                 }
             }
             int.TryParse(Option(args, "--control"), out int controlPort);
-            new MainWindow(autoStart) { Scenario = scenario, ControlPort = controlPort, Offline = offline }.Show();
+            new MainWindow { Scenario = scenario, ControlPort = controlPort, Offline = offline }.Show();
         }
 
         /// <summary>取全部 "--名字 值" 的值（可以给多次）</summary>

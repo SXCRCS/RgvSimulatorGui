@@ -20,13 +20,10 @@ namespace Kean.Tools.RgvSimulatorGui.Transport
         public const int REGISTER_COUNT = 46200;
 
         /// <summary>写入记录队列上限：只用于观察最近报文，超过就丢最旧的，避免长期运行内存只涨不降</summary>
-        private const int MAX_QUEUED_WRITES = 256;
 
         private readonly ushort[] _registers = new ushort[REGISTER_COUNT];
         private readonly List<Socket> _clients = new();
         private TcpListener _listener;
-        private int _accepted;
-        private int _resets;
         private int _dropResponses;
         private int _delayNextResponse;
 
@@ -69,23 +66,12 @@ namespace Kean.Tools.RgvSimulatorGui.Transport
             set => _delayNextResponse = value;
         }
 
-        /// <summary>累计接受的连接数</summary>
-        public int Accepted => _accepted;
-
         /// <summary>当前连接数</summary>
         public int ClientCount
         {
             get { lock (_clients) return _clients.Count; }
         }
 
-        /// <summary>被客户端以 RST 断开的连接数</summary>
-        public int Resets => _resets;
-
-        /// <summary>收到的写请求（起始地址、值）</summary>
-        public ConcurrentQueue<(ushort Address, ushort[] Values)> Writes { get; } = new();
-
-        /// <summary>最后一个请求的原始报文</summary>
-        public byte[] LastRequestFrame { get; private set; }
 
         /// <summary>收到写请求时发生</summary>
         public event Action<ushort, ushort[]> Written;
@@ -157,7 +143,6 @@ namespace Kean.Tools.RgvSimulatorGui.Transport
                     {
                         return; // 监听已停止
                     }
-                    Interlocked.Increment(ref _accepted);
                     lock (_clients) _clients.Add(client);
                     _ = Task.Run(() => Serve(client));
                 }
@@ -207,7 +192,6 @@ namespace Kean.Tools.RgvSimulatorGui.Transport
                     var frame = new byte[7 + pdu.Length];
                     header.CopyTo(frame, 0);
                     pdu.CopyTo(frame, 7);
-                    LastRequestFrame = frame;
                     if (header[6] != UnitId || Mute)
                     {
                         continue;
@@ -243,7 +227,7 @@ namespace Kean.Tools.RgvSimulatorGui.Transport
             }
             catch (SocketException ex) when (ex.SocketErrorCode == SocketError.ConnectionReset)
             {
-                Interlocked.Increment(ref _resets);
+                // 客户端以 RST 断开，正常收尾
             }
             catch
             {
@@ -328,17 +312,12 @@ namespace Kean.Tools.RgvSimulatorGui.Transport
         /// <summary>按主站写入处理（等同收到 FC16，不经网络）：测试和本机工具用</summary>
         public void MasterWrite(int address, ushort[] values) => Store(address, values);
 
-        /// <summary>写进寄存器、记下来，再同步通知（设备宿主在这里受理命令，应答在它处理完之后才回）</summary>
+        /// <summary>写进寄存器，再同步通知（设备宿主在这里受理命令，应答在它处理完之后才回）</summary>
         private void Store(int address, ushort[] values)
         {
             lock (_registers)
             {
                 values.CopyTo(_registers, address);
-            }
-            Writes.Enqueue(((ushort)address, values));
-            while (Writes.Count > MAX_QUEUED_WRITES)
-            {
-                Writes.TryDequeue(out _);
             }
             Written?.Invoke((ushort)address, values);
         }
