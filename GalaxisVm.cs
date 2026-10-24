@@ -1,0 +1,254 @@
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+
+namespace Kean.Tools.RgvSimulatorGui
+{
+    /// <summary>
+    /// 穿梭板（GALAXIS，自定义 TCP）一行的视图模型。约定同 <see cref="HfflCarVm"/>：
+    /// setter = 用户改值（经宿主加锁改车的状态，下一帧心跳带出去）；<see cref="Refresh"/> 只把当前值读回来显示。
+    /// </summary>
+    internal sealed class GalaxisVm : INotifyPropertyChanged
+    {
+        private readonly Action<string> _log;
+        private readonly Dictionary<string, object> _shown = new();
+
+        public GalaxisVm(TcpDeviceHost<GalaxisShuttle> host, Action<string> log)
+        {
+            Host = host;
+            _log = log;
+        }
+
+        public event PropertyChangedEventHandler PropertyChanged;
+
+        public TcpDeviceHost<GalaxisShuttle> Host { get; }
+
+        public GalaxisShuttle Car => Host.Behavior;
+
+        public int Device => Car.DeviceId;
+
+        public string Project { get; init; } = "";
+
+        public string LinkText => Host.LinkText;
+
+        /// <summary>ok 已连 / wait 连接中 / fault 失联或离线</summary>
+        public string LinkKind => Host.LinkKind;
+
+        public bool IsConnected => Host.LinkKind == "ok";
+
+        public bool RcsLost => Host.RcsLost;
+
+        public bool HasFault => Car.HasFault;
+
+        public string StateText => Car.StateText;
+
+        public string StateKind => Car.StateKind;
+
+        public int TaskNo => Car.TaskNo;
+
+        public string TaskText => GalaxisShuttle.TypeText(Car.TaskType);
+
+        public string ResultText => Car.ResultText;
+
+        public long Distance => Car.Distance;
+
+        /// <summary>条码值按 x-y-z 显示（属性字节为 0）</summary>
+        public string BarcodeText => Car.Barcode == 0 ? "0" : $"{Car.Barcode >> 16 & 0xFF}-{Car.Barcode >> 8 & 0xFF}-{Car.Barcode & 0xFF}";
+
+        public string PalletText => Car.PalletStatus switch { 0 => "降", 1 => "升", 2 => "异常", var v => v.ToString() };
+
+        public string AxisText => Car.Axis switch { GalaxisShuttle.AxisX => "X 主轨", GalaxisShuttle.AxisY => "Y 子轨", var v => $"0x{v:x2}" };
+
+        public string DirectionText => Car.DriveDirection switch { 0 => "—", 1 => "X−", 2 => "X+", 3 => "Y−", 4 => "Y+", var v => v.ToString() };
+
+        public string ErrorText => Car.ErrorText;
+
+        public string BeatText => $"{Host.HeartbeatsSent} / {Host.AcksReceived}";
+
+        public int Writes => Car.Writes;
+
+        public string LastWrite => Car.LastWrite;
+
+        /// <summary>小地图 / 交互层用的「层-列-排」</summary>
+        public string CellCode => Car.CellCode;
+
+        /// <summary>当前坐标「x-y-z」，可直接改</summary>
+        public string Position
+        {
+            get => Car.Position;
+            set
+            {
+                if (string.Equals((value ?? "").Trim(), Car.Position))
+                {
+                    return;
+                }
+                if (Car.IsBusy)
+                {
+                    _log($"穿梭板{Device} 正在执行任务，先中止再改坐标");
+                    Raise(nameof(Position));
+                    return;
+                }
+                if (!Host.Read(c => c.TrySetPosition(value)))
+                {
+                    _log($"穿梭板{Device}：坐标要填「x-y-z」（各 0–255），例如 3-1-1，这次没改");
+                    Raise(nameof(Position));
+                    return;
+                }
+                Changed(nameof(Position), $"坐标 → {Car.Position}");
+            }
+        }
+
+        public int Battery
+        {
+            get => Car.Battery;
+            set
+            {
+                if (value < 0 || value > 100)
+                {
+                    _log($"穿梭板{Device}：电量要填 0-100");
+                    Raise(nameof(Battery));
+                    return;
+                }
+                if (Car.Battery == value)
+                {
+                    return;
+                }
+                Host.Update(c => c.Battery = value);
+                Changed(nameof(Battery), $"电量 → {value}%");
+            }
+        }
+
+        /// <summary>上方有货（报文里 0 有货 1 无货）</summary>
+        public bool Cargo
+        {
+            get => Car.Cargo;
+            set
+            {
+                if (Car.Cargo == value)
+                {
+                    return;
+                }
+                Host.Update(c => c.Cargo = value);
+                Changed(nameof(Cargo), $"上方货物 → {(value ? "有货" : "无货")}");
+            }
+        }
+
+        public bool EmptyLift { get => Car.EmptyLift; set => Option(() => Car.EmptyLift, v => Car.EmptyLift = v, value, nameof(EmptyLift), "空顶"); }
+
+        public bool StrictStart { get => Car.StrictStart; set => Option(() => Car.StrictStart, v => Car.StrictStart = v, value, nameof(StrictStart), "起点校验"); }
+
+        public bool ProbeFail { get => Car.ProbeFail; set => Option(() => Car.ProbeFail, v => Car.ProbeFail = v, value, nameof(ProbeFail), "下次探货失败"); }
+
+        public bool HeartbeatPaused
+        {
+            get => Host.HeartbeatPaused;
+            set
+            {
+                if (Host.HeartbeatPaused == value)
+                {
+                    return;
+                }
+                Host.HeartbeatPaused = value;
+                _log($"穿梭板{Device} {(value ? "停发心跳（RCS 那边应该判车掉线）" : "恢复发心跳")}");
+                Raise(nameof(HeartbeatPaused));
+            }
+        }
+
+        public bool SplitSend
+        {
+            get => Host.Client.SplitSend;
+            set
+            {
+                if (Host.Client.SplitSend == value)
+                {
+                    return;
+                }
+                Host.Client.SplitSend = value;
+                _log($"穿梭板{Device} 分包发送：{(value ? "开（每帧拆两段，隔 30 ms）" : "关")}");
+                Raise(nameof(SplitSend));
+            }
+        }
+
+        public bool Offline
+        {
+            get => Host.Client.Offline;
+            set
+            {
+                if (Host.Client.Offline == value)
+                {
+                    return;
+                }
+                Host.Client.Offline = value;
+                _log($"穿梭板{Device} {(value ? "离线：断开且不重连" : "取消离线，开始重连")}");
+                Raise(nameof(Offline));
+            }
+        }
+
+        /// <summary>当前心跳帧（十六进制）</summary>
+        public string FeedbackHex => Protocol.FrameSpec.Hex(Host.Read(_ => Host.BuildFrame()));
+
+        /// <summary>最近一帧任务（十六进制）</summary>
+        public string CommandHex => Host.LastCommandFrame is { Length: > 0 } frame ? Protocol.FrameSpec.Hex(frame) : "（还没收到任务）";
+
+        public void Refresh()
+        {
+            Notify(nameof(LinkText), LinkText);
+            Notify(nameof(LinkKind), LinkKind);
+            Notify(nameof(IsConnected), IsConnected);
+            Notify(nameof(HasFault), HasFault);
+            Notify(nameof(StateText), StateText);
+            Notify(nameof(StateKind), StateKind);
+            Notify(nameof(TaskNo), TaskNo);
+            Notify(nameof(TaskText), TaskText);
+            Notify(nameof(ResultText), ResultText);
+            Notify(nameof(Distance), Distance);
+            Notify(nameof(BarcodeText), BarcodeText);
+            Notify(nameof(PalletText), PalletText);
+            Notify(nameof(AxisText), AxisText);
+            Notify(nameof(DirectionText), DirectionText);
+            Notify(nameof(ErrorText), ErrorText);
+            Notify(nameof(BeatText), BeatText);
+            Notify(nameof(Writes), Writes);
+            Notify(nameof(LastWrite), LastWrite);
+            Notify(nameof(Position), Position);
+            Notify(nameof(Battery), Battery);
+            Notify(nameof(Cargo), Cargo);
+            Notify(nameof(EmptyLift), EmptyLift);
+            Notify(nameof(StrictStart), StrictStart);
+            Notify(nameof(ProbeFail), ProbeFail);
+            Notify(nameof(HeartbeatPaused), HeartbeatPaused);
+            Notify(nameof(SplitSend), SplitSend);
+            Notify(nameof(Offline), Offline);
+        }
+
+        private void Notify(string name, object value)
+        {
+            if (_shown.TryGetValue(name, out var shown) && Equals(shown, value))
+            {
+                return;
+            }
+            _shown[name] = value;
+            Raise(name);
+        }
+
+        private void Changed(string name, string message)
+        {
+            _log($"穿梭板{Device} {message}");
+            Refresh();
+            Raise(name);
+        }
+
+        private void Option(Func<bool> get, Action<bool> set, bool value, string name, string label)
+        {
+            if (get() == value)
+            {
+                return;
+            }
+            Host.Update(_ => set(value));
+            _log($"穿梭板{Device} {label}：{(value ? "开" : "关")}");
+            Raise(name);
+        }
+
+        private void Raise(string name) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+    }
+}

@@ -1,0 +1,767 @@
+using Kean.Tools.RgvSimulatorGui.Protocol;
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace Kean.Tools.RgvSimulatorGui.Behaviors
+{
+    /// <summary>
+    /// GALAXIS 穿梭板（华德）《穿梭板与 MFC 交互报文》：自定义 TCP，车每 500 ms 推一帧心跳（宿主发），RCS 回心跳 / 下任务。
+    /// 任务由 RCS 给方向（1–4 = X−、X+、Y−、Y+）、运动距离（mm）、起点和终点逻辑坐标 x/y/z，车不自己判断方向。
+    /// 任务结果：收到回 1，做完回 0，任务号和上一条相同回 2，做不了回 3，定位异常申请自恢复回 4，不认识的任务类型回 123（错误编码页 ERR_C_RES_NO_HAVE_CMD）。
+    /// </summary>
+    /// <remarks>
+    /// 协议没写清、这里先按常理定的（联调时再核对，关键处有 yzc 注释）：
+    /// 1. 当前坐标：任务中保持起点，完成时更新为终点（协议原话）；条码值行驶中按进度实时变（属性 0 + x/y/z 三个字节）。
+    /// 2. x/y/z 对应地图的 列 / 排 / 层（和世仓车的「层-列-排」一样），交互层的货位文本按 层-列-排 写。
+    /// 3. 执行中又来新任务（急停除外）：原地停下，新任务号回 3。
+    /// 4. 急停 9：停车、置急停位、小车状态 4（管制静止），急停这条回 0；下一条非急停任务清掉急停。
+    /// 5. 探货 11–14：做一个动作时间后回 0；界面“下次探货失败”时回 3。
+    /// 6. 自恢复 20：先由界面注入“定位异常”（下一条运动任务走到 60% 停下，置定位异常位，回 4）；
+    ///    收到 20 后按下发的距离反向回退，扫到码后坐标更新为 20 的起点坐标（全 0 时用出事那条任务的起点），清异常回 0。
+    /// 7. 换向：方向轴和当前不一样（X↔Y）时先花一个动作时间换向，换向状态 0x24 = 主轨 X 向，0x13 = 子轨 Y 向。
+    /// 8. 充电：终点站点类型 5（充电桩）的运动任务做完自动开始充电（小车状态 3，每 2 秒电量 +1），下一条运动任务自动停止充电。
+    /// </remarks>
+    internal sealed class GalaxisShuttle : IDeviceBehavior, IFieldEditable
+    {
+        public const int MoveXMinus = 1, MoveXPlus = 2, MoveYMinus = 3, MoveYPlus = 4, LiftTask = 5, LowerTask = 6, SetCoordTask = 7, ReleaseTask = 8,
+            EStopTask = 9, ProbeXMinus = 11, ProbeXPlus = 12, ProbeYMinus = 13, ProbeYPlus = 14, RecoverTask = 20;
+
+        public const int ResultDone = 0, ResultAccepted = 1, ResultDuplicate = 2, ResultError = 3, ResultRecoverRequest = 4, ResultNoSuchCommand = 123;
+
+        public const int StatusReady = 1, StatusTask = 2, StatusCharging = 3, StatusControl = 4, StatusFault = 5, StatusManual = 6;
+
+        /// <summary>换向状态：0x13 巷道–货位（子轨 Y 向），0x24 坡道–主轨道（主轨 X 向）</summary>
+        public const int AxisY = 0x13, AxisX = 0x24;
+
+        /// <summary>异常描述的位（字段表里同名的 bit 字段）：错误编码页 Err_state[n].Bit → 字节 n</summary>
+        public static readonly (string Name, string Text)[] ErrorBits =
+        {
+            ("Err_Dingwei", "直行定位，未检测到定位点"), ("Err_HDingwei", "横行定位，未检测到定位点"), ("Err_MotoAct", "电机未激活"), ("Err_power_low", "电压低"),
+            ("Err_movestop", "急停被激活"), ("Err_Scoder", "直行编码器误差大"), ("Err_Ccoder", "横行编码器误差大"), ("Err_Dingweiovertm", "定位超时"),
+            ("err_location", "定位未开启"), ("err_scan", "扫码失败"), ("err_SZ", "切直行定位异常"), ("err_SH", "切横行定位异常"),
+            ("err_jackdown", "顶升下到位失败"), ("err_jackup", "顶升上到位失败"), ("Err_obstacle_Z", "直行巷道有障碍物"), ("Err_obstacle_H", "横行巷道有障碍物"),
+            ("err_driveF", "伺服伸缩叉驱动器报警"), ("err_driveZ", "伺服直行驱动器报警"), ("err_driveH", "伺服横行驱动器报警"), ("err_driveJ", "伺服顶升驱动器报警"),
+            ("err_commF", "伺服伸缩叉驱动器通信中断"), ("err_commZ", "伺服直行驱动器通信中断"), ("err_commH", "伺服横行驱动器通信中断"), ("err_commJ", "伺服顶升驱动器通信中断"),
+            ("err_rackFalling", "托盘倾斜或掉落"), ("err_jackOver", "举升上限报警"), ("err_takerack", "取货时货物未居车体正中"), ("err_sync", "举升不同步")
+        };
+
+        private static readonly HashSet<string> Editable = new(StringComparer.Ordinal)
+        {
+            "curX", "curY", "curZ", "electric", "palletStatus", "hasRack", "carStatus", "reserveStatus", "componentType", "usage"
+        };
+
+        private enum Phase { Idle, Accept, Turn, Move, Action, Recover }
+
+        private readonly Action<string> _log;
+        private readonly HashSet<string> _errors = new(StringComparer.Ordinal);
+        private Phase _phase;
+        private Job _task, _faultedTask;
+        private double _phaseMs, _phaseTotalMs, _chargeMs, _drainMm;
+        private int _actualZ;
+
+        private sealed class Job
+        {
+            public int No, Type, EndNodeType;
+            public bool HasRack;
+            public int FromX, FromY, FromZ, ToX, ToY, ToZ;
+            public long DistanceMm;
+            public string Summary;
+        }
+
+        public GalaxisShuttle(int deviceId, Action<string> log)
+        {
+            DeviceId = deviceId;
+            _log = log ?? (_ => { });
+        }
+
+        public int DeviceId { get; }
+
+        public DeviceKind Kind => DeviceKind.Car;
+
+        public event Action<string, object> Raised;
+
+        // ===== 参数（界面可改）=====
+
+        /// <summary>行驶速度 mm/s（运动耗时 = 距离 / 速度）</summary>
+        public int SpeedMmPerSec { get; set; } = 1000;
+
+        /// <summary>顶升、放下、换向、探货的耗时</summary>
+        public int ActionMs { get; set; } = 1500;
+
+        /// <summary>“接收成功”（结果 1）至少保持多久再开始做：RCS 按 500 ms 心跳采样，保持两拍</summary>
+        public int AcceptHoldMs { get; set; } = 1000;
+
+        /// <summary>任务里距离为 0 时，按格数 × 这个值估算距离</summary>
+        public int MmPerCell { get; set; } = 1000;
+
+        // ===== 反馈状态 =====
+
+        /// <summary>当前逻辑坐标（上报的）；z 是上报层，随提升机换层时实际层另记（RCS 发“设置坐标”才改上报）</summary>
+        public int X, Y, Z;
+        public int TaskNo, TaskType, TaskResult;
+        public long Distance;               // 当前任务已行驶 mm
+        public int CarStatus = StatusReady;
+        public int PalletStatus;            // 0 降 1 升 2 异常
+        public int Axis = AxisX;            // 换向状态
+        public int DriveDirection;          // 0 静止，1–4 同任务类型
+        public bool Cargo;                  // 上方有货（报文里 0 有货 1 无货）
+        public int Battery = 90;
+        public bool Charging;
+        public int ComponentType;
+        public long Usage;
+
+        // ===== 故障注入 =====
+
+        public bool StrictStart;            // 起点校验：起点和当前坐标不符回 3（默认关：照 RCS 给的起点出发）
+        public bool EmptyLift;              // 空顶：顶升后不置有货
+        public bool ProbeFail;              // 下次探货回 3（一次性）
+        public bool FailNextTask;           // 下一条任务回 3（一次性）
+        public bool LocateFaultNext;        // 下一条运动任务走到 60% 定位异常，回 4 申请自恢复（一次性）
+
+        public int Writes;
+        public string LastWrite = "-";
+
+        public bool IsBusy => _phase != Phase.Idle;
+
+        public bool HasFault => _errors.Count > 0;
+
+        public IReadOnlyCollection<string> Errors => _errors;
+
+        public string ErrorText => _errors.Count == 0 ? "—" : string.Join("、", ErrorBits.Where(e => _errors.Contains(e.Name)).Select(e => e.Text));
+
+        public string Position => $"{X}-{Y}-{Z}";
+
+        /// <summary>交互层、小地图用的「层-列-排」（x = 列，y = 排，z = 层）</summary>
+        public string CellCode => CellText(_actualZ, X, Y);
+
+        public long Barcode { get { var (x, y, z) = CurrentCell(); return (long)x << 16 | (long)y << 8 | (long)z; } }
+
+        public string StateText => _phase switch
+        {
+            Phase.Accept => $"接收 {TypeText(TaskType)}",
+            Phase.Turn => "换向中",
+            Phase.Move => $"{TypeText(TaskType)} {Distance}/{_task?.DistanceMm} mm",
+            Phase.Action => TypeText(TaskType),
+            Phase.Recover => $"自恢复回退 {Distance}/{_task?.DistanceMm} mm",
+            _ => CarStatus switch
+            {
+                StatusCharging => "充电中",
+                StatusControl => _errors.Contains("Err_movestop") ? "急停" : "管制静止",
+                StatusFault => "异常",
+                StatusManual => "手动移动",
+                _ => HasFault ? "异常" : "就绪"
+            }
+        };
+
+        public string StateKind => _phase != Phase.Idle ? "run"
+            : HasFault || CarStatus == StatusFault ? "fault"
+            : CarStatus is StatusCharging or StatusControl ? "wait"
+            : TaskResult == ResultDone && TaskNo != 0 ? "done" : "";
+
+        public string ResultText => TaskNo == 0 ? "—" : ResultName(TaskResult);
+
+        /// <summary>手工改当前坐标（「x-y-z」）</summary>
+        public bool TrySetPosition(string text)
+        {
+            var parts = (text ?? "").Split(new[] { '-', ',', ' ', '/' }, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length != 3 || !byte.TryParse(parts[0], out var x) || !byte.TryParse(parts[1], out var y) || !byte.TryParse(parts[2], out var z))
+            {
+                return false;
+            }
+            X = x;
+            Y = y;
+            Z = _actualZ = z;
+            return true;
+        }
+
+        // ===== 收任务 =====
+
+        public void OnWrite(Fields f)
+        {
+            var task = new Job
+            {
+                No = (int)f.Int("taskNo"),
+                Type = (int)f.Int("taskType"),
+                DistanceMm = f.Int("distance"),
+                FromX = (int)f.Int("startX"), FromY = (int)f.Int("startY"), FromZ = (int)f.Int("startZ"),
+                ToX = (int)f.Int("endX"), ToY = (int)f.Int("endY"), ToZ = (int)f.Int("endZ"),
+                HasRack = f.Int("hasRack") != 0,
+                EndNodeType = (int)f.Int("taskEndNodeType")
+            };
+            task.Summary = $"#{task.No} {TypeText(task.Type)} {task.FromX}-{task.FromY}-{task.FromZ}→{task.ToX}-{task.ToY}-{task.ToZ}"
+                + (task.DistanceMm > 0 ? $" {task.DistanceMm}mm" : "") + (task.EndNodeType != 0 ? $" 终点{NodeTypeText(task.EndNodeType)}" : "");
+            if (task.No == 0 && task.Type == 0)
+            {
+                return; // 全 0 的帧（不是任务）
+            }
+            Writes++;
+            LastWrite = task.Summary;
+            _log($"穿梭板{DeviceId} 收到任务 {task.Summary}");
+
+            // yzc 任务号和上一条相同：重复任务。没在做就回 2；正在做的同一条（RCS 重发）不打断，照做完回 0
+            if (task.No == TaskNo && task.Type == TaskType)
+            {
+                if (_phase == Phase.Idle)
+                {
+                    TaskResult = ResultDuplicate;
+                    _log($"穿梭板{DeviceId} 任务 #{task.No} 重复，回 2");
+                }
+                return;
+            }
+            if (task.Type == EStopTask)
+            {
+                EStop(task);
+                return;
+            }
+            if (_phase != Phase.Idle)
+            {
+                // yzc 执行中来了新任务：原地停下，新任务号回 3（协议说“任务完成时一定可以发下一段”，执行中不该来新任务）
+                Warn($"任务 #{_task?.No} 还没做完又收到 #{task.No}，原地停下，回 3");
+                StopInPlace();
+                Reject(task, ResultError);
+                return;
+            }
+            if (_errors.Contains("Err_movestop"))
+            {
+                _errors.Remove("Err_movestop");
+                _log($"穿梭板{DeviceId} 新任务清掉急停");
+            }
+            if (task.Type != RecoverTask && _errors.Count > 0)
+            {
+                Reject(task, ResultError, $"有异常（{ErrorText}），先清异常");
+                return;
+            }
+            if (FailNextTask)
+            {
+                FailNextTask = false;
+                Reject(task, ResultError, "按“下条任务异常”回 3");
+                return;
+            }
+            switch (task.Type)
+            {
+                case MoveXMinus or MoveXPlus or MoveYMinus or MoveYPlus:
+                    if (!CheckMove(task, out string problem))
+                    {
+                        Reject(task, ResultError, problem);
+                        return;
+                    }
+                    break;
+                case LiftTask or LowerTask or SetCoordTask or ReleaseTask or ProbeXMinus or ProbeXPlus or ProbeYMinus or ProbeYPlus:
+                    break;
+                case RecoverTask:
+                    if (_faultedTask == null && !_errors.Contains("Err_Dingwei"))
+                    {
+                        Reject(task, ResultError, "没有定位异常，不用自恢复");
+                        return;
+                    }
+                    if (task.DistanceMm <= 0)
+                    {
+                        Reject(task, ResultError, "自恢复要给回退距离");
+                        return;
+                    }
+                    break;
+                default:
+                    Reject(task, ResultNoSuchCommand, $"不认识的任务类型 {task.Type}");
+                    return;
+            }
+            Accept(task);
+        }
+
+        private bool CheckMove(Job task, out string problem)
+        {
+            problem = null;
+            bool alongX = task.Type is MoveXMinus or MoveXPlus;
+            int sign = task.Type is MoveXPlus or MoveYPlus ? 1 : -1;
+            int delta = alongX ? task.ToX - task.FromX : task.ToY - task.FromY;
+            bool otherSame = alongX ? task.ToY == task.FromY : task.ToX == task.FromX;
+            // yzc 方向由 RCS 给，车只核对起终点和方向是否一致（同层、另一轴不变、沿给定方向）
+            if (task.ToZ != task.FromZ || !otherSame || Math.Sign(delta) != sign)
+            {
+                problem = $"方向 {TypeText(task.Type)} 和起点 {task.FromX}-{task.FromY}-{task.FromZ}、终点 {task.ToX}-{task.ToY}-{task.ToZ} 对不上";
+                return false;
+            }
+            if (task.FromX != X || task.FromY != Y || task.FromZ != Z)
+            {
+                if (StrictStart)
+                {
+                    problem = $"起点 {task.FromX}-{task.FromY}-{task.FromZ} 不是车当前坐标 {Position}";
+                    return false;
+                }
+                Warn($"起点 {task.FromX}-{task.FromY}-{task.FromZ} 不是当前坐标 {Position}，按 RCS 给的起点出发");
+            }
+            return true;
+        }
+
+        private void Accept(Job task)
+        {
+            _task = task;
+            TaskNo = task.No;
+            TaskType = task.Type;
+            TaskResult = ResultAccepted;
+            Distance = 0;
+            CarStatus = StatusTask;
+            if (IsMove(task.Type) && Charging)
+            {
+                Charging = false;
+                _log($"穿梭板{DeviceId} 收到运动任务，停止充电");
+            }
+            Enter(Phase.Accept, AcceptHoldMs);
+        }
+
+        private void Reject(Job task, int result, string why = null)
+        {
+            TaskNo = task.No;
+            TaskType = task.Type;
+            TaskResult = result;
+            if (why != null)
+            {
+                Warn($"任务 #{task.No} 回 {result}：{why}");
+            }
+        }
+
+        private void EStop(Job task)
+        {
+            StopInPlace();
+            _errors.Add("Err_movestop");
+            CarStatus = StatusControl;
+            TaskNo = task.No;
+            TaskType = task.Type;
+            TaskResult = ResultDone;
+            Warn("急停");
+        }
+
+        /// <summary>原地停下（坐标留在起点，已走的距离保留）</summary>
+        private void StopInPlace()
+        {
+            _phase = Phase.Idle;
+            DriveDirection = 0;
+            if (CarStatus == StatusTask)
+            {
+                CarStatus = StatusReady;
+            }
+        }
+
+        // ===== 推进 =====
+
+        public void Tick(TimeSpan elapsed)
+        {
+            double ms = elapsed.TotalMilliseconds;
+            if (Charging)
+            {
+                _chargeMs += ms;
+                while (_chargeMs >= 2000)
+                {
+                    _chargeMs -= 2000;
+                    Battery = Math.Min(100, Battery + 1);
+                }
+            }
+            if (_phase == Phase.Idle)
+            {
+                return;
+            }
+            _phaseMs += ms;
+            switch (_phase)
+            {
+                case Phase.Accept:
+                    if (_phaseMs >= _phaseTotalMs)
+                    {
+                        Begin();
+                    }
+                    break;
+                case Phase.Turn:
+                    if (_phaseMs >= _phaseTotalMs)
+                    {
+                        Axis = TargetAxis(_task.Type);
+                        _log($"穿梭板{DeviceId} 换向完成：{AxisText(Axis)}");
+                        StartMove();
+                    }
+                    break;
+                case Phase.Move:
+                case Phase.Recover:
+                    Drive(ms);
+                    break;
+                case Phase.Action:
+                    if (_phaseMs >= _phaseTotalMs)
+                    {
+                        FinishAction();
+                    }
+                    break;
+            }
+        }
+
+        /// <summary>接收保持完了：按类型开始做</summary>
+        private void Begin()
+        {
+            switch (_task.Type)
+            {
+                case MoveXMinus or MoveXPlus or MoveYMinus or MoveYPlus:
+                    X = _task.FromX;
+                    Y = _task.FromY;
+                    Z = _actualZ = _task.FromZ;
+                    if (Axis != TargetAxis(_task.Type))
+                    {
+                        Enter(Phase.Turn, ActionMs);
+                        return;
+                    }
+                    StartMove();
+                    break;
+                case RecoverTask:
+                    DriveDirection = Opposite(_faultedTask?.Type ?? MoveXMinus);
+                    Raised?.Invoke("leave", CellCode);
+                    Enter(Phase.Recover, _task.DistanceMm * 1000.0 / Math.Max(1, SpeedMmPerSec / 2));
+                    break;
+                case SetCoordTask:
+                    // yzc 设置坐标（换层后）：坐标改成任务的起点（协议：起始坐标 = 当前层提升机坐标，后面都填 0）
+                    X = _task.FromX;
+                    Y = _task.FromY;
+                    Z = _actualZ = _task.FromZ;
+                    _log($"穿梭板{DeviceId} 坐标设为 {Position}");
+                    Complete(ResultDone);
+                    break;
+                case ReleaseTask:
+                    Complete(ResultDone);
+                    break;
+                default:
+                    Enter(Phase.Action, ActionMs);
+                    break;
+            }
+        }
+
+        private void StartMove()
+        {
+            int cells = Math.Abs(_task.Type is MoveXMinus or MoveXPlus ? _task.ToX - _task.FromX : _task.ToY - _task.FromY);
+            if (_task.DistanceMm <= 0)
+            {
+                _task.DistanceMm = (long)cells * MmPerCell;
+            }
+            DriveDirection = _task.Type;
+            Raised?.Invoke("leave", CellCode);
+            Enter(Phase.Move, _task.DistanceMm * 1000.0 / Math.Max(1, SpeedMmPerSec));
+        }
+
+        private void Drive(double ms)
+        {
+            double fraction = _phaseTotalMs <= 0 ? 1 : Math.Min(1, _phaseMs / _phaseTotalMs);
+            long before = Distance;
+            Distance = (long)Math.Round(_task.DistanceMm * fraction);
+            _drainMm += Distance - before;
+            while (_drainMm >= 20000)
+            {
+                // 每走 20 米掉 1% 电
+                _drainMm -= 20000;
+                Battery = Math.Max(1, Battery - 1);
+            }
+            if (_phase == Phase.Move && LocateFaultNext && fraction >= 0.6)
+            {
+                // yzc 注入的定位异常：停在 60% 处，置定位异常位，回 4 申请自恢复（坐标仍是起点）
+                LocateFaultNext = false;
+                _faultedTask = _task;
+                _errors.Add(_task.Type is MoveXMinus or MoveXPlus ? "Err_Dingwei" : "Err_HDingwei");
+                _phase = Phase.Idle;
+                DriveDirection = 0;
+                CarStatus = StatusFault;
+                TaskResult = ResultRecoverRequest;
+                Warn($"任务 #{_task.No} 走到 {Distance} mm 定位异常，回 4 申请自恢复");
+                return;
+            }
+            if (fraction < 1)
+            {
+                return;
+            }
+            if (_phase == Phase.Recover)
+            {
+                // yzc 自恢复：回退扫到码，坐标更新为 20 的起点（全 0 用出事那条任务的起点），清定位异常
+                bool given = _task.FromX != 0 || _task.FromY != 0 || _task.FromZ != 0;
+                X = given ? _task.FromX : _faultedTask?.FromX ?? X;
+                Y = given ? _task.FromY : _faultedTask?.FromY ?? Y;
+                Z = _actualZ = given ? _task.FromZ : _faultedTask?.FromZ ?? Z;
+                _errors.Remove("Err_Dingwei");
+                _errors.Remove("Err_HDingwei");
+                _faultedTask = null;
+                _log($"穿梭板{DeviceId} 自恢复完成，扫到码，坐标 {Position}");
+                Raised?.Invoke("arrive", CellCode);
+                Complete(ResultDone);
+                return;
+            }
+            X = _task.ToX;
+            Y = _task.ToY;
+            Z = _actualZ = _task.ToZ;
+            Raised?.Invoke("arrive", CellCode);
+            if (_task.EndNodeType == 5)
+            {
+                Charging = true;
+                _chargeMs = 0;
+                _log($"穿梭板{DeviceId} 到充电桩 {Position}，开始充电");
+            }
+            Complete(ResultDone);
+        }
+
+        private void FinishAction()
+        {
+            switch (_task.Type)
+            {
+                case LiftTask:
+                    PalletStatus = 1;
+                    Cargo = !EmptyLift;
+                    Raised?.Invoke("lift", CellCode);
+                    break;
+                case LowerTask:
+                    PalletStatus = 0;
+                    Cargo = false;
+                    Raised?.Invoke("lower", CellCode);
+                    break;
+                case ProbeXMinus or ProbeXPlus or ProbeYMinus or ProbeYPlus:
+                    if (ProbeFail)
+                    {
+                        ProbeFail = false;
+                        Warn($"探货 #{_task.No} 按“探货失败”回 3");
+                        Complete(ResultError);
+                        return;
+                    }
+                    break;
+            }
+            Complete(ResultDone);
+        }
+
+        private void Complete(int result)
+        {
+            _phase = Phase.Idle;
+            DriveDirection = 0;
+            TaskResult = result;
+            CarStatus = Charging ? StatusCharging : StatusReady;
+            _log($"穿梭板{DeviceId} 任务 #{_task.No} {TypeText(_task.Type)} 完成，回 {result}");
+        }
+
+        private void Enter(Phase phase, double ms)
+        {
+            _phase = phase;
+            _phaseMs = 0;
+            _phaseTotalMs = ms;
+        }
+
+        /// <summary>行驶中实时的格子（按进度插值），没在走就是当前坐标</summary>
+        private (int X, int Y, int Z) CurrentCell()
+        {
+            if (_phase != Phase.Move || _task == null || _task.DistanceMm <= 0)
+            {
+                return (X, Y, Z);
+            }
+            double fraction = Math.Min(1, (double)Distance / _task.DistanceMm);
+            int x = _task.FromX + (int)Math.Round((_task.ToX - _task.FromX) * fraction);
+            int y = _task.FromY + (int)Math.Round((_task.ToY - _task.FromY) * fraction);
+            return (x, y, _task.FromZ);
+        }
+
+        // ===== 反馈 =====
+
+        public void Fill(Fields f)
+        {
+            f["taskNo"] = (long)TaskNo;
+            f["taskResult"] = (long)TaskResult;
+            f["curX"] = (long)X;
+            f["curY"] = (long)Y;
+            f["curZ"] = (long)Z;
+            f["distance"] = Distance;
+            f["curBarcode"] = Barcode;
+            f["carStatus"] = (long)(Charging && _phase == Phase.Idle && CarStatus == StatusReady ? StatusCharging : CarStatus);
+            f["palletStatus"] = (long)PalletStatus;
+            f["reserveStatus"] = (long)Axis;
+            f["driveDirection"] = (long)DriveDirection;
+            // yzc 上方货物状态：0 有货 1 无货（和下发的“是否带货”反着）
+            f["hasRack"] = Cargo ? 0L : 1L;
+            f["electric"] = (long)Battery;
+            f["componentType"] = (long)ComponentType;
+            f["usage"] = Usage;
+            foreach (var (name, _) in ErrorBits)
+            {
+                f[name] = _errors.Contains(name) ? 1L : 0L;
+            }
+        }
+
+        public Fields FeedbackFields()
+        {
+            var f = new Fields();
+            Fill(f);
+            return f;
+        }
+
+        // ===== 故障 =====
+
+        /// <summary>置 / 清一个异常位（界面）</summary>
+        public void SetError(string name, bool on)
+        {
+            if (on)
+            {
+                _errors.Add(name);
+                if (_phase != Phase.Idle)
+                {
+                    StopInPlace();
+                    TaskResult = ResultError;
+                }
+                CarStatus = StatusFault;
+                Warn($"置异常：{ErrorBits.FirstOrDefault(e => e.Name == name).Text ?? name}");
+            }
+            else
+            {
+                _errors.Remove(name);
+            }
+            if (_errors.Count == 0 && CarStatus is StatusFault or StatusControl)
+            {
+                CarStatus = Charging ? StatusCharging : StatusReady;
+            }
+        }
+
+        /// <summary>清全部异常（含急停、定位异常）</summary>
+        public void ClearErrors()
+        {
+            _errors.Clear();
+            _faultedTask = null;
+            if (CarStatus is StatusFault or StatusControl)
+            {
+                CarStatus = Charging ? StatusCharging : StatusReady;
+            }
+            _log($"穿梭板{DeviceId} 清异常");
+        }
+
+        /// <summary>中止当前任务（界面）：原地停，回 3</summary>
+        public void Abort()
+        {
+            if (_phase == Phase.Idle)
+            {
+                return;
+            }
+            StopInPlace();
+            TaskResult = ResultError;
+            Warn($"任务 #{TaskNo} 手工中止，回 3");
+        }
+
+        // ===== 字段表页手改 =====
+
+        public IReadOnlyCollection<string> EditableFields => Editable.Concat(ErrorBits.Select(e => e.Name)).ToList();
+
+        public bool TrySetField(string field, long value, out string error)
+        {
+            error = null;
+            if (ErrorBits.Any(e => e.Name == field))
+            {
+                SetError(field, value != 0);
+                return true;
+            }
+            switch (field)
+            {
+                case "curX": X = (int)value; break;
+                case "curY": Y = (int)value; break;
+                case "curZ": Z = _actualZ = (int)value; break;
+                case "electric": Battery = (int)Math.Clamp(value, 0, 100); break;
+                case "palletStatus": PalletStatus = (int)value; break;
+                case "hasRack": Cargo = value == 0; break;
+                case "carStatus": CarStatus = (int)value; break;
+                case "reserveStatus": Axis = (int)value; break;
+                case "componentType": ComponentType = (int)value; break;
+                case "usage": Usage = value; break;
+                default: error = $"{field} 不能手改"; return false;
+            }
+            return true;
+        }
+
+        // ===== 交互层 =====
+
+        public object Get(string name) => name switch
+        {
+            "cell" => CellCode,
+            "reported" => CellText(Z, X, Y),
+            "tier" => _actualZ,
+            "busy" => IsBusy,
+            "pallet" => Cargo,
+            _ => null
+        };
+
+        public void Invoke(string operation, params object[] args)
+        {
+            switch (operation)
+            {
+                case "carry":
+                    // yzc 随提升机换层：只改实际层，上报的 z 不变，等 RCS 发“设置坐标 7”
+                    _actualZ = Convert.ToInt32(args[0]);
+                    break;
+                case "abort":
+                    Abort();
+                    break;
+                default:
+                    throw new ArgumentException($"穿梭板没有操作 {operation}");
+            }
+        }
+
+        private void Warn(string message)
+        {
+            _log($"穿梭板{DeviceId} 注意：{message}");
+            Raised?.Invoke("warn", message);
+        }
+
+        // ===== 工具 =====
+
+        private static bool IsMove(int type) => type is MoveXMinus or MoveXPlus or MoveYMinus or MoveYPlus;
+
+        private static int TargetAxis(int type) => type is MoveXMinus or MoveXPlus ? AxisX : AxisY;
+
+        private static int Opposite(int type) => type switch { MoveXMinus => MoveXPlus, MoveXPlus => MoveXMinus, MoveYMinus => MoveYPlus, MoveYPlus => MoveYMinus, _ => 0 };
+
+        internal static string CellText(int tier, int bay, int row) => $"{tier:D2}-{bay:D2}-{row:D2}";
+
+        public static string AxisText(int axis) => axis switch { AxisX => "主轨 X 向", AxisY => "子轨 Y 向", _ => $"0x{axis:x2}" };
+
+        public static string TypeText(int type) => type switch
+        {
+            0 => "—",
+            MoveXMinus => "X−运动",
+            MoveXPlus => "X+运动",
+            MoveYMinus => "Y−运动",
+            MoveYPlus => "Y+运动",
+            LiftTask => "顶升",
+            LowerTask => "放下",
+            SetCoordTask => "设置坐标",
+            ReleaseTask => "解除管制",
+            EStopTask => "急停",
+            ProbeXMinus => "X−探货",
+            ProbeXPlus => "X+探货",
+            ProbeYMinus => "Y−探货",
+            ProbeYPlus => "Y+探货",
+            RecoverTask => "自恢复",
+            _ => $"类型{type}"
+        };
+
+        public static string ResultName(int result) => result switch
+        {
+            ResultDone => "0 完成",
+            ResultAccepted => "1 已接收",
+            ResultDuplicate => "2 重复",
+            ResultError => "3 异常",
+            ResultRecoverRequest => "4 申请自恢复",
+            ResultNoSuchCommand => "123 无此命令",
+            _ => result.ToString()
+        };
+
+        public static string NodeTypeText(int type) => type switch
+        {
+            0 => "普通站点",
+            1 => "转弯板",
+            2 => "提升机等待位",
+            3 => "提升机",
+            5 => "充电桩",
+            6 => "货位定位板",
+            _ => $"类型{type}"
+        };
+
+        public static string StatusText(int status) => status switch
+        {
+            StatusReady => "1 就绪",
+            StatusTask => "2 任务中",
+            StatusCharging => "3 充电中",
+            StatusControl => "4 管制静止",
+            StatusFault => "5 异常",
+            StatusManual => "6 手动移动",
+            _ => status.ToString()
+        };
+    }
+}

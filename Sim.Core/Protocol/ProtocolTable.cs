@@ -341,6 +341,13 @@ namespace Kean.Tools.RgvSimulatorGui.Protocol
         public string File { get; private set; }
         public string Transport { get; private set; }
         public bool IsModbus => Transport == "modbus";
+
+        /// <summary>自定义 TCP 报文（帧头 + 长度 + 校验 + 帧尾，分帧规则见 <see cref="Framing"/>）</summary>
+        public bool IsTcp => Transport == "tcp";
+
+        /// <summary>transport=tcp 时的分帧规则；其他传输为 null</summary>
+        public FrameSpec Framing { get; private set; }
+
         public bool BigEndian { get; private set; } = true;
         public bool LowWordFirst { get; private set; }
         public FrameLayout Command { get; private set; }
@@ -372,9 +379,9 @@ namespace Kean.Tools.RgvSimulatorGui.Protocol
 
             table.Name = Str(root, "name") ?? Path.GetFileNameWithoutExtension(file);
             table.Transport = Str(root, "transport");
-            if (table.Transport is not ("modbus" or "opcua"))
+            if (table.Transport is not ("modbus" or "opcua" or "tcp"))
             {
-                Error(lines.Of("transport"), $"transport 应为 modbus 或 opcua，实际【{table.Transport}】");
+                Error(lines.Of("transport"), $"transport 应为 modbus、opcua 或 tcp，实际【{table.Transport}】");
             }
             var byteOrder = Str(root, "byteOrder") ?? "big";
             if (byteOrder is not ("big" or "little"))
@@ -388,6 +395,11 @@ namespace Kean.Tools.RgvSimulatorGui.Protocol
                 Error(lines.Of("wordOrder"), $"wordOrder 应为 high-first 或 low-first，实际【{wordOrder}】");
             }
             table.LowWordFirst = wordOrder == "low-first";
+            if (table.IsTcp)
+            {
+                // yzc 自定义 TCP：帧头、长度、校验、帧尾由 framing 统一编写，字段表只列中间的数据字段（at 仍从帧头算起）
+                table.Framing = FrameSpec.Parse(root["framing"] as JsonObject, table.BigEndian, lines.Of("framing"), Error);
+            }
 
             table.Command = ParseLayout(table, root, "command", "commandFields", lines, Error);
             table.Feedback = ParseLayout(table, root, "feedback", "feedbackFields", lines, Error);
@@ -431,7 +443,7 @@ namespace Kean.Tools.RgvSimulatorGui.Protocol
             {
                 node = Str(block, "node");
                 length = Int(block, "length") ?? 0;
-                if (string.IsNullOrWhiteSpace(node))
+                if (!table.IsTcp && string.IsNullOrWhiteSpace(node))
                 {
                     error(blockLine, $"{blockKey}.node 不能为空");
                 }
@@ -474,6 +486,21 @@ namespace Kean.Tools.RgvSimulatorGui.Protocol
                 FieldsLine = fieldsLine
             };
             CheckLayout(layout, modbus, error);
+            if (table.Framing is { } framing && length > 0)
+            {
+                if (length < framing.HeaderBytes + framing.TrailerBytes)
+                {
+                    error(blockLine, $"{blockKey}.length {length} 比帧头、长度、校验、帧尾加起来还短");
+                }
+                foreach (var field in fields)
+                {
+                    int start = field.At, end = start + field.Bytes(false);
+                    if (framing.Reserved(start, end, length))
+                    {
+                        error(field.Line, $"字段 {field.Name}（字节 {start}–{end - 1}）占到了帧头 / 长度 / 校验 / 帧尾的位置");
+                    }
+                }
+            }
             return layout;
         }
 

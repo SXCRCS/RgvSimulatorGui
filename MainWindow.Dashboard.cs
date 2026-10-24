@@ -15,19 +15,20 @@ namespace Kean.Tools.RgvSimulatorGui
 
         private readonly ObservableCollection<KpiVm> _kpis = new();
         private string _kpiPage;
-        private readonly RateHistory _carRate = new(), _hfflRate = new(), _conveyorRate = new();
+        private readonly RateHistory _carRate = new(), _hfflRate = new(), _conveyorRate = new(), _galaxisRate = new();
         private readonly List<double> _hoistPlatform = new();
-        private double _carRateNow, _hfflRateNow, _conveyorRateNow;
+        private double _carRateNow, _hfflRateNow, _conveyorRateNow, _galaxisRateNow;
         private readonly Dictionary<(string Project, int Tier), IReadOnlyList<(int Bay, int Row)>> _mapCells = new();
 
         private void InitDashboard()
         {
-            foreach (var strip in new[] { CarKpis, HfflKpis, HoistKpis, ConveyorKpis })
+            foreach (var strip in new[] { CarKpis, HfflKpis, GalaxisKpis, HoistKpis, ConveyorKpis })
             {
                 strip.ItemsSource = _kpis;
             }
             CarMiniMap.CarClicked += tag => SelectInGrid(CarGrid, tag);
             HfflMiniMap.CarClicked += tag => SelectInGrid(HfflGrid, tag);
+            GalaxisMiniMap.CarClicked += tag => SelectInGrid(GalaxisGrid, tag);
 
             static void SelectInGrid(DataGrid grid, object item)
             {
@@ -42,6 +43,7 @@ namespace Kean.Tools.RgvSimulatorGui
             _carRateNow = _carRate.Sample(_cars.Sum(c => (long)c.Writes), TicksPerSecond);
             _hfflRateNow = _hfflRate.Sample(_hfflCars.Sum(c => (long)c.Writes), TicksPerSecond);
             _conveyorRateNow = _conveyorRate.Sample(_conveyors.Sum(c => (long)c.Writes), TicksPerSecond);
+            _galaxisRateNow = _galaxisRate.Sample(_galaxisHosts.Sum(h => (long)h.AcksReceived), TicksPerSecond);
             var hoist = SelectedHoist ?? _hoists.FirstOrDefault();
             _hoistPlatform.Add(hoist?.PlatformPos ?? 0);
             if (_hoistPlatform.Count > 80)
@@ -83,6 +85,7 @@ namespace Kean.Tools.RgvSimulatorGui
             {
                 "car" => _carRate.Values,
                 "hffl" => _hfflRate.Values,
+                "galaxis" => _galaxisRate.Values,
                 "hoist" => _hoistPlatform,
                 _ => _conveyorRate.Values
             });
@@ -91,6 +94,11 @@ namespace Kean.Tools.RgvSimulatorGui
             {
                 RefreshMap(CarMiniMap, CarMapTitle, CarMapInfo,
                     _cars.Select(c => ((object)c, c.Project, c.CellCode, c.HasFault)), CarGrid.SelectedItem);
+            }
+            else if (_page == "galaxis")
+            {
+                RefreshMap(GalaxisMiniMap, GalaxisMapTitle, GalaxisMapInfo,
+                    _galaxisCars.Select(c => ((object)c, c.Project, c.CellCode, c.HasFault)), GalaxisGrid.SelectedItem);
             }
             else if (_page == "hffl")
             {
@@ -131,6 +139,20 @@ namespace Kean.Tools.RgvSimulatorGui
                         ("故障", $"{fault}", "", Tone(fault, "bad")),
                         ("OPC 会话", $"{sessions}", "", Tone(sessions, "ok")),
                         ("命令 / 秒", $"{_hfflRateNow:0.#}", "", "")
+                    };
+                }
+                case "galaxis":
+                {
+                    int n = _galaxisCars.Count, connected = _galaxisCars.Count(c => c.IsConnected), running = _galaxisCars.Count(c => c.StateKind == "run");
+                    int fault = _galaxisCars.Count(c => c.HasFault), lost = _galaxisCars.Count(c => c.RcsLost);
+                    return new()
+                    {
+                        ("穿梭板", $"{n}", "台", ""),
+                        ("已连接", $"{connected}", $"/ {n}", Tone(connected, "ok")),
+                        ("执行中", $"{running}", "", Tone(running, "run")),
+                        ("异常", $"{fault}", "", Tone(fault, "bad")),
+                        ("失联", $"{lost}", "", Tone(lost, "bad")),
+                        ("心跳回复 / 秒", $"{_galaxisRateNow:0.#}", "", "")
                     };
                 }
                 case "hoist":
@@ -226,6 +248,10 @@ namespace Kean.Tools.RgvSimulatorGui
                 : _hfflCars.Any(c => c.HasFault) ? "bad"
                 : _hfflCars.Any(c => c.StateKind == "run") ? "run"
                 : _hfflCars.Any(c => c.IsConnected) ? "ok" : "warn");
+            NavLed.Set(GalaxisNavLed, _galaxisCars.Count == 0 ? "off"
+                : _galaxisCars.Any(c => c.HasFault || c.RcsLost) ? "bad"
+                : _galaxisCars.Any(c => c.StateKind == "run") ? "run"
+                : _galaxisCars.All(c => c.IsConnected) ? "ok" : "warn");
             NavLed.Set(HoistNavLed, _hoists.Count == 0 ? "off"
                 : _hoists.Any(h => h.WarnType != 0) ? "bad"
                 : _hoists.Any(h => h.IsConnected) ? "ok" : "warn");
@@ -233,7 +259,7 @@ namespace Kean.Tools.RgvSimulatorGui
                 : _conveyors.Any(c => c.StateKind == "fault") ? "bad"
                 : _conveyors.Any(c => c.State == 1) ? "run"
                 : _conveyorGroups.Any(g => g.Server.SessionCount > 0) ? "ok" : "warn");
-            bool anyDevice = _cars.Count > 0 || _hfflCars.Count > 0 || _hoists.Count > 0 || _conveyorGroups.Count > 0;
+            bool anyDevice = _cars.Count > 0 || _hfflCars.Count > 0 || _galaxisCars.Count > 0 || _hoists.Count > 0 || _conveyorGroups.Count > 0;
             NavLed.Set(FieldNavLed, anyDevice ? "ok" : "off");
             var worlds = Worlds().ToList();
             NavLed.Set(RuleNavLed, worlds.Count == 0 ? "off" : worlds.Any(w => w.Engine.Instances.Count > 0) ? "run" : "ok");

@@ -76,25 +76,34 @@ namespace Kean.Tools.RgvSimulatorGui
     {
         private const int Keep = 80;
         private long? _last;
+        private readonly List<double> _raw = new();
+
+        /// <summary>画曲线用：每拍取最近 1 秒的平均（成批到达的计数一拍多一拍少，直接画会像条形码）</summary>
         public List<double> Values { get; } = new();
 
         public double Sample(long total, double ticksPerSecond)
         {
             double rate = _last is long last ? Math.Max(0, total - last) * ticksPerSecond : 0;
             _last = total;
-            Values.Add(rate);
+            _raw.Add(rate);
+            if (_raw.Count > Keep)
+            {
+                _raw.RemoveAt(0);
+            }
+            int n = Math.Min(_raw.Count, (int)Math.Max(1, ticksPerSecond));
+            double smooth = _raw.Skip(_raw.Count - n).Average();
+            Values.Add(smooth);
             if (Values.Count > Keep)
             {
                 Values.RemoveAt(0);
             }
-            // 显示值取最近 1 秒的平均，免得一拍一跳
-            int n = Math.Min(Values.Count, (int)Math.Max(1, ticksPerSecond));
-            return Values.Skip(Values.Count - n).Average();
+            return smooth;
         }
 
         public void Reset()
         {
             _last = null;
+            _raw.Clear();
             Values.Clear();
         }
     }

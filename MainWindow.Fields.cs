@@ -202,6 +202,21 @@ namespace Kean.Tools.RgvSimulatorGui
                     Set = (field, value) => SetField(host, host.Behavior, field, value)
                 });
             }
+            foreach (var vm in _galaxisCars)
+            {
+                var host = vm.Host;
+                list.Add(new FieldSource
+                {
+                    Label = $"{vm.Project} · 穿梭板 {vm.Device}",
+                    Table = host.Table,
+                    CommandEcho = true,
+                    // 反馈取最近一帧实际发出的心跳（报文号、设备号这些宿主填的也看得到）；还没发过就按行为类现填
+                    Read = () => host.Read(b => (host.LastFeedbackFrame is { } sent ? host.Table.Feedback.Decode(sent) : b.FeedbackFields(),
+                        host.LastCommandFrame is { } frame ? host.Table.Command.Decode(frame) : null)),
+                    Editable = host.Behavior.EditableFields,
+                    Set = (field, value) => SetField(host, host.Behavior, field, value)
+                });
+            }
             foreach (var hoist in _hoists)
             {
                 var host = hoist.Host;

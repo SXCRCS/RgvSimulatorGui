@@ -13,7 +13,8 @@ namespace Kean.Tools.RgvSimulatorGui.Protocol
     /// </summary>
     internal sealed class ProtocolCatalog
     {
-        public const string ZhishiRgvName = "zhishi-rgv-1.1", ShicangRgvName = "shicang-rgv", ZhishiHoistName = "zhishi-hoist-2.3", PlcConveyorName = "plc-conveyor-10b";
+        public const string ZhishiRgvName = "zhishi-rgv-1.1", ShicangRgvName = "shicang-rgv", ZhishiHoistName = "zhishi-hoist-2.3", PlcConveyorName = "plc-conveyor-10b",
+            GalaxisShuttleName = "galaxis-shuttle";
 
         /// <summary>行为类 → 它要的字段（命令区、反馈区；按字段的 as 名，没有 as 按 name）+ 传输方式 + 缺省字段表</summary>
         private static readonly Dictionary<string, (string[] Command, string[] Feedback, string Transport, string Default)> Behaviors = new(StringComparer.OrdinalIgnoreCase)
@@ -37,7 +38,13 @@ namespace Kean.Tools.RgvSimulatorGui.Protocol
             ["PlcConveyor"] = (
                 new[] { "header", "type", "number", "destination" },
                 new[] { "state", "instruction", "hasCargo", "allowPick", "allowDrop", "action" },
-                "opcua", PlcConveyorName)
+                "opcua", PlcConveyorName),
+            // yzc GALAXIS 穿梭板（自定义 TCP）：hasRack、taskEndNodeType、异常位等示例版没有的字段不算必要字段
+            ["GalaxisShuttle"] = (
+                new[] { "seqNo", "deviceNo", "taskNo", "taskType", "distance", "startX", "startY", "startZ", "endX", "endY", "endZ" },
+                new[] { "seqNo", "deviceNo", "taskNo", "taskResult", "curX", "curY", "curZ", "distance", "curBarcode", "carStatus", "palletStatus",
+                        "reserveStatus", "driveDirection", "electric" },
+                "tcp", GalaxisShuttleName)
         };
 
         /// <summary>不用字段表的行为类（字节数取标签）</summary>
@@ -63,6 +70,10 @@ namespace Kean.Tools.RgvSimulatorGui.Protocol
         public ProtocolTable ShicangRgv => Find(ShicangRgvName);
         public ProtocolTable ZhishiHoist => Find(ZhishiHoistName);
         public ProtocolTable PlcConveyor => Find(PlcConveyorName);
+        public ProtocolTable GalaxisShuttle => Find(GalaxisShuttleName);
+
+        /// <summary>能给某行为类用的全部字段表（界面下拉选字段表用）</summary>
+        public IEnumerable<ProtocolTable> TablesFor(string behavior) => _tables.Values.Where(t => Check(behavior, t) == null).OrderBy(t => t.Name);
 
         /// <summary>加载的全部字段表</summary>
         public IReadOnlyCollection<ProtocolTable> Tables => _tables.Values;
