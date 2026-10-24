@@ -64,6 +64,7 @@ namespace Kean.Tools.RgvSimulatorGui
 
         private static readonly AccentScheme[] Schemes =
         {
+            new("cyan", "科技青", Color.FromRgb(0x08, 0x91, 0xB2)),
             new("green", "翠绿", Color.FromRgb(0x10, 0x89, 0x3E)),
             new("teal", "青碧", Color.FromRgb(0x00, 0x82, 0x72)),
             new("olive", "橄榄", Color.FromRgb(0x49, 0x82, 0x05)),
@@ -90,7 +91,14 @@ namespace Kean.Tools.RgvSimulatorGui
             CarGrid.ItemsSource = _cars;
             HoistGrid.ItemsSource = _hoists;
             ConveyorGrid.ItemsSource = _conveyors;
-            FieldGrid.ItemsSource = _fieldRows;
+            InitFieldPage();                    // 字段表两栏（MainWindow.Fields.cs）
+            InitDashboard();                    // 指标条、小地图（MainWindow.Dashboard.cs）
+            CarPicker.ItemsSource = _cars;
+            HoistPicker.ItemsSource = _hoists;
+            ConveyorPicker.ItemsSource = _conveyors;
+            WirePicker(CarPicker, CarGrid);
+            WirePicker(HoistPicker, HoistGrid);
+            WirePicker(ConveyorPicker, ConveyorGrid);
             InitHffl();                         // OPC 四向车页（MainWindow.Hffl.cs）
             CarGrid.SelectionChanged += OnSelectionChanged;
             _timer.Tick += (_, __) => OnTick();
@@ -100,6 +108,7 @@ namespace Kean.Tools.RgvSimulatorGui
             {
                 LoadAppearance();
                 ApplyAppearance();
+                UpdateBottomPanel();
                 // FluentWindow 加载背景材质时会把强调色刷回系统色，等首帧渲染完再套一次方案
                 Dispatcher.BeginInvoke(new Action(ApplyAppearance), DispatcherPriority.ContextIdle);
                 if (ManualProject("ZhishiRgv")?.Start is { Count: > 0 } start)
@@ -130,6 +139,26 @@ namespace Kean.Tools.RgvSimulatorGui
             };
         }
 
+        /// <summary>标题栏的“选车/选设备”下拉：和表格选中行双向同步，选中即滚动定位。</summary>
+        private static void WirePicker(ComboBox picker, System.Windows.Controls.DataGrid grid)
+        {
+            picker.SelectionChanged += (_, __) =>
+            {
+                if (picker.SelectedItem != null)
+                {
+                    grid.SelectedItem = picker.SelectedItem;
+                    grid.ScrollIntoView(picker.SelectedItem);
+                }
+            };
+            grid.SelectionChanged += (_, __) =>
+            {
+                if (!ReferenceEquals(picker.SelectedItem, grid.SelectedItem))
+                {
+                    picker.SelectedItem = grid.SelectedItem;
+                }
+            };
+        }
+
         private CarVm SelectedCar => CarGrid.SelectedItem as CarVm;
 
         private HoistVm SelectedHoist => HoistGrid.SelectedItem as HoistVm;
@@ -154,7 +183,9 @@ namespace Kean.Tools.RgvSimulatorGui
                 conveyor.Refresh();
             }
             TickHffl();
+            SampleRates();
             RefreshNavStatus();
+            RefreshDashboard();
             RefreshOpsTitle();
             RefreshFieldDevices();
             RefreshFieldValues();
@@ -198,6 +229,7 @@ namespace Kean.Tools.RgvSimulatorGui
             RefreshHfflStatus();
             UpdateTimer();
             RefreshNavStatus();
+            RefreshDashboard();
             RefreshOpsTitle();
         }
 
@@ -206,6 +238,7 @@ namespace Kean.Tools.RgvSimulatorGui
             CarNavStatus.Text = Summary(_cars.Count, _cars.Count(c => c.IsConnected), _cars.Select(c => c.Port));
             HoistNavStatus.Text = Summary(_hoists.Count, _hoists.Count(h => h.IsConnected), _hoists.Select(h => h.Port));
             RefreshHfflNavStatus();
+            RefreshNavLeds();
             var worlds = Worlds().ToList();
             RuleNavStatus.Text = worlds.Count == 0 ? "未启用" : $"{worlds.Sum(w => w.Engine.Rules.Rules.Count)} 条规则 · {worlds.Sum(w => w.Engine.Instances.Count)} 个实例";
             int totalSessions = _conveyorGroups.Sum(g => g.Server.SessionCount);
@@ -252,16 +285,65 @@ namespace Kean.Tools.RgvSimulatorGui
                 return; // InitializeComponent 期间页面还没建好
             }
             var page = nav.Tag as string;
+            _page = page;
             CarPage.Visibility = page == "car" ? Visibility.Visible : Visibility.Collapsed;
             HfflPage.Visibility = page == "hffl" ? Visibility.Visible : Visibility.Collapsed;
             HoistPage.Visibility = page == "hoist" ? Visibility.Visible : Visibility.Collapsed;
             ConveyorPage.Visibility = page == "conveyor" ? Visibility.Visible : Visibility.Collapsed;
             FieldPage.Visibility = page == "fields" ? Visibility.Visible : Visibility.Collapsed;
             RulePage.Visibility = page == "rules" ? Visibility.Visible : Visibility.Collapsed;
+            SettingsPage.Visibility = page == "settings" ? Visibility.Visible : Visibility.Collapsed;
+            UpdateBottomPanel();
             // 切过去马上刷一次，不等下一拍定时器
+            RefreshDashboard();
             RefreshFieldDevices();
             RefreshFieldValues();
             RefreshRulePanel();
+        }
+
+        // ===== 底部面板：选中车操作 / 日志 两个页签 =====
+
+        /// <summary>当前页（导航项的 Tag）</summary>
+        private string _page = "car";
+
+        /// <summary>用户上次点的是不是「选中车操作」页签；只有四向车两页有操作区，其他页一律显示日志</summary>
+        private bool _preferOps = true;
+
+        private bool _syncingTabs;
+
+        private void OnBottomTabChecked(object sender, RoutedEventArgs e)
+        {
+            if (_syncingTabs || OpsHost == null)
+            {
+                return; // InitializeComponent 期间或代码里同步页签时
+            }
+            _preferOps = ReferenceEquals(sender, TabOps);
+            UpdateBottomPanel();
+        }
+
+        private void UpdateBottomPanel()
+        {
+            if (OpsHost == null)
+            {
+                return;
+            }
+            bool hasOps = _page is "car" or "hffl";
+            bool showOps = hasOps && _preferOps;
+            _syncingTabs = true;
+            TabOps.Visibility = hasOps ? Visibility.Visible : Visibility.Collapsed;
+            TabOps.IsChecked = showOps;
+            TabLog.IsChecked = !showOps;
+            _syncingTabs = false;
+            OpsHost.Visibility = showOps ? Visibility.Visible : Visibility.Collapsed;
+            OpsPanel.Visibility = _page == "car" ? Visibility.Visible : Visibility.Collapsed;
+            HfflOpsPanel.Visibility = _page == "hffl" ? Visibility.Visible : Visibility.Collapsed;
+            LogBox.Visibility = showOps ? Visibility.Collapsed : Visibility.Visible;
+            LogTools.Visibility = showOps ? Visibility.Collapsed : Visibility.Visible;
+            if (!showOps && AutoScrollToggle.IsChecked == true)
+            {
+                // 刚显示出来时还没排版，等排完再滚到最新一行
+                Dispatcher.BeginInvoke(new Action(LogBox.ScrollToEnd), DispatcherPriority.Loaded);
+            }
         }
 
         // ===== 外观：亮/暗 + 配色方案（记在 %LocalAppData%\RgvSimulatorGui\appearance.txt，下次打开沿用）=====
@@ -313,11 +395,13 @@ namespace Kean.Tools.RgvSimulatorGui
             {
                 ApplicationAccentColorManager.Apply(accent, _theme, false, false);
             }
+            // 表格选中行：方案主色的淡色底（不再给整窗叠主色，背景交给 Mica）
             var tint = _scheme.Color ?? ApplicationAccentColorManager.SystemAccent;
-            TintLayer.Background = new LinearGradientBrush(
-                Color.FromArgb(_theme == ApplicationTheme.Dark ? (byte)0x22 : (byte)0x1C, tint.R, tint.G, tint.B),
-                Color.FromArgb(_theme == ApplicationTheme.Dark ? (byte)0x0A : (byte)0x08, tint.R, tint.G, tint.B),
-                new Point(0, 0), new Point(1, 1));
+            Application.Current.Resources["RowSelectedBrush"] = new SolidColorBrush(
+                Color.FromArgb(_theme == ApplicationTheme.Dark ? (byte)0x38 : (byte)0x1F, tint.R, tint.G, tint.B));
+            // 指标条第一格：主色由深到浅的渐变
+            Application.Current.Resources["KpiAccentBrush"] = new LinearGradientBrush(
+                Color.FromRgb((byte)(tint.R * 0.78), (byte)(tint.G * 0.78), (byte)(tint.B * 0.78)), tint, new Point(0, 0), new Point(1, 1));
             ThemeBtn.Icon = new SymbolIcon { Symbol = _theme == ApplicationTheme.Dark ? SymbolRegular.WeatherSunny24 : SymbolRegular.WeatherMoon24 };
             SchemeNameText.Text = $"{_scheme.Name} · {(_theme == ApplicationTheme.Dark ? "暗" : "亮")}";
             foreach (RadioButton swatch in SchemePanel.Children)
@@ -326,7 +410,7 @@ namespace Kean.Tools.RgvSimulatorGui
             }
         }
 
-        /// <summary>读上次的外观；没有记录时：翠绿 + 跟随系统的亮/暗</summary>
+        /// <summary>读上次的外观；没有记录时：科技青 + 跟随系统的亮/暗</summary>
         private void LoadAppearance()
         {
             _theme = ApplicationThemeManager.GetSystemTheme() == SystemTheme.Dark ? ApplicationTheme.Dark : ApplicationTheme.Light;
@@ -343,7 +427,7 @@ namespace Kean.Tools.RgvSimulatorGui
                     {
                         continue;
                     }
-                    if (pair[0] == "scheme")
+                    if (pair[0] == "accent")   // 旧版的 scheme= 不再读：默认改成科技青
                     {
                         _scheme = Schemes.FirstOrDefault(x => x.Key == pair[1].Trim()) ?? _scheme;
                     }
@@ -364,7 +448,7 @@ namespace Kean.Tools.RgvSimulatorGui
             try
             {
                 System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(AppearanceFile));
-                System.IO.File.WriteAllLines(AppearanceFile, new[] { $"scheme={_scheme.Key}", $"theme={_theme}" });
+                System.IO.File.WriteAllLines(AppearanceFile, new[] { $"accent={_scheme.Key}", $"theme={_theme}" });
             }
             catch
             {
@@ -393,7 +477,7 @@ namespace Kean.Tools.RgvSimulatorGui
             {
                 return true;
             }
-            Log($"绑定 IP「{IpBox.Text}」不合法（左下角的 Modbus 绑定 IP）");
+            Log($"绑定 IP「{IpBox.Text}」不合法（左侧「设置」页的 Modbus 绑定 IP）");
             return false;
         }
 

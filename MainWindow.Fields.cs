@@ -15,10 +15,11 @@ namespace Kean.Tools.RgvSimulatorGui
         private readonly Func<string, long, string> _set;   // 返回错误文字，null = 成功
         private string _value = "";
 
-        public FieldRowVm(string section, ProtocolField field, bool editable, Func<string, long, string> set)
+        public FieldRowVm(string section, ProtocolField field, string offset, bool editable, Func<string, long, string> set)
         {
             Section = section;
             Field = field;
+            OffsetText = offset;
             Editable = editable && set != null && field.Type is not ("ascii" or "bytes" or "f32" or "f64");
             _set = set;
         }
@@ -32,6 +33,17 @@ namespace Kean.Tools.RgvSimulatorGui
         public string Note => Field.Note ?? "";
         public bool Editable { get; }
         public bool ReadOnly => !Editable;
+
+        /// <summary>在报文里的位置：Modbus 是寄存器地址，字节报文是字节偏移；位字段带 .位号</summary>
+        public string OffsetText { get; }
+
+        public string ValueTip => Editable ? "改完回车或点别处生效"
+            : _value == "—" ? "这台设备的行为没有给这个字段赋值" : null;
+
+        /// <summary>搜索框过滤：字段名或说明里含关键字</summary>
+        public bool Matches(string keyword) => string.IsNullOrEmpty(keyword)
+            || Name.Contains(keyword, StringComparison.OrdinalIgnoreCase)
+            || Note.Contains(keyword, StringComparison.OrdinalIgnoreCase);
 
         /// <summary>显示的值；可改的行输入十进制整数（bit 字段 0 / 1）</summary>
         public string Value
@@ -62,7 +74,7 @@ namespace Kean.Tools.RgvSimulatorGui
         {
             string text = value switch
             {
-                null => "",
+                null => Editable ? "" : "—",
                 bool b => b ? "1" : "0",
                 byte[] bytes => string.Join(",", bytes),
                 _ => Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture)
@@ -71,6 +83,7 @@ namespace Kean.Tools.RgvSimulatorGui
             {
                 _value = text;
                 Raise(nameof(Value));
+                Raise(nameof(ValueTip));
             }
         }
 
@@ -90,12 +103,67 @@ namespace Kean.Tools.RgvSimulatorGui
         public IReadOnlyCollection<string> Editable { get; init; }
         public Func<string, long, string> Set { get; init; }
 
+        /// <summary>Read 能读回 WCS 最近写的命令（世仓车、输送线）；其他设备命令区一直是空的</summary>
+        public bool CommandEcho { get; init; }
+
         public override string ToString() => Label;
     }
 
     public partial class MainWindow
     {
-        private readonly ObservableCollection<FieldRowVm> _fieldRows = new();
+        // yzc 反馈、命令分两栏：两个列表各自按搜索框过滤
+        private readonly ObservableCollection<FieldRowVm> _feedbackRows = new();
+        private readonly ObservableCollection<FieldRowVm> _commandRows = new();
+        private IEnumerable<FieldRowVm> AllFieldRows => _feedbackRows.Concat(_commandRows);
+
+        /// <summary>构造时调：两栏接上数据和过滤</summary>
+        private void InitFieldPage()
+        {
+            FeedbackList.ItemsSource = _feedbackRows;
+            CommandList.ItemsSource = _commandRows;
+            foreach (var rows in new[] { _feedbackRows, _commandRows })
+            {
+                System.Windows.Data.CollectionViewSource.GetDefaultView(rows).Filter =
+                    item => item is FieldRowVm row && row.Matches((FieldSearchBox.Text ?? "").Trim());
+            }
+        }
+
+        private void OnFieldSearchChanged(object sender, TextChangedEventArgs e)
+        {
+            if (FeedbackList == null)
+            {
+                return;
+            }
+            System.Windows.Data.CollectionViewSource.GetDefaultView(_feedbackRows).Refresh();
+            System.Windows.Data.CollectionViewSource.GetDefaultView(_commandRows).Refresh();
+            RefreshFieldCounts();
+        }
+
+        private void RefreshFieldCounts()
+        {
+            string keyword = (FieldSearchBox.Text ?? "").Trim();
+            FeedbackCountText.Text = Count(_feedbackRows, true);
+            CommandCountText.Text = Count(_commandRows, false);
+
+            string Count(IReadOnlyCollection<FieldRowVm> rows, bool showEditable)
+            {
+                int shown = rows.Count(r => r.Matches(keyword));
+                string text = shown == rows.Count ? $"{rows.Count} 个字段" : $"{shown} / {rows.Count} 个字段";
+                return showEditable ? $"{text} · {rows.Count(r => r.Editable)} 个可改" : text;
+            }
+        }
+
+        /// <summary>字段在报文里的位置：Modbus 写寄存器地址，字节报文写字节偏移；位字段加 .位号</summary>
+        private static string OffsetOf(ProtocolTable table, FrameLayout layout, ProtocolField field)
+        {
+            int at = table.IsModbus ? layout.Address + field.At : field.At;
+            return field.IsBit ? $"{at}.{field.Bit}" : at.ToString();
+        }
+
+        /// <summary>栏标题旁的报文范围说明</summary>
+        private static string LayoutOf(ProtocolTable table, FrameLayout layout) => table.IsModbus
+            ? $"寄存器 {layout.Address}–{layout.Address + layout.Count - 1}"
+            : $"{layout.Length} 字节";
         private FieldSource _fieldSource;
         private bool _fieldEditing;        // 正在编辑单元格时不回显，免得把输入顶回去
         private string _fieldDevicesKey = "";
@@ -128,6 +196,7 @@ namespace Kean.Tools.RgvSimulatorGui
                 {
                     Label = $"{car.Project} · 世仓车 {car.Device}",
                     Table = host.Table,
+                    CommandEcho = true,
                     Read = () => host.Read(b => (b.FeedbackFields(), host.LastCommandFrame is { } frame ? host.Table.Command.Decode(frame) : null)),
                     Editable = host.Behavior.EditableFields,
                     Set = (field, value) => SetField(host, host.Behavior, field, value)
@@ -154,6 +223,7 @@ namespace Kean.Tools.RgvSimulatorGui
                     {
                         Label = $"{conveyor.Project} · 输送线 {conveyor.DeviceId}",
                         Table = device.Table ?? catalog.PlcConveyor,
+                        CommandEcho = true,
                         Read = () => line.Read(() => (device.FeedbackFields(),
                             device.LastWrittenBytes is { Length: > 0 } bytes ? (device.Table ?? catalog.PlcConveyor).Command.Decode(Pad(bytes, (device.Table ?? catalog.PlcConveyor).Command.FrameBytes)) : null)),
                         Editable = device.EditableFields,
@@ -228,24 +298,32 @@ namespace Kean.Tools.RgvSimulatorGui
         private void OnFieldDeviceChanged(object sender, SelectionChangedEventArgs e)
         {
             _fieldSource = FieldDeviceBox.SelectedItem as FieldSource;
-            _fieldRows.Clear();
+            _feedbackRows.Clear();
+            _commandRows.Clear();
             if (_fieldSource == null)
             {
                 FieldTitle.Text = "字段表";
+                FeedbackLayoutText.Text = CommandLayoutText.Text = "";
+                RefreshFieldCounts();
                 return;
             }
-            // yzc 列按字段表自动生成：反馈区在前（可改的行淡黄底），命令区在后（只读，显示 WCS 最近写进来的一帧）
+            // yzc 列按字段表自动生成：左栏反馈区（可改的值是小输入框），右栏命令区（只读，显示 WCS 最近写进来的一帧）
             var table = _fieldSource.Table;
             var editable = new HashSet<string>(_fieldSource.Editable ?? Array.Empty<string>());
             foreach (var field in table.Feedback.Fields)
             {
-                _fieldRows.Add(new FieldRowVm("反馈", field, editable.Contains(field.Key), _fieldSource.Set));
+                _feedbackRows.Add(new FieldRowVm("反馈", field, OffsetOf(table, table.Feedback, field), editable.Contains(field.Key), _fieldSource.Set));
             }
             foreach (var field in table.Command.Fields)
             {
-                _fieldRows.Add(new FieldRowVm("命令", field, false, null));
+                _commandRows.Add(new FieldRowVm("命令", field, OffsetOf(table, table.Command, field), false, null));
             }
-            FieldTitle.Text = $"{_fieldSource.Label} · 字段表 {table.Name} · 淡黄底可直接改";
+            FieldTitle.Text = $"{_fieldSource.Label} · 字段表 {table.Name}";
+            FeedbackLayoutText.Text = LayoutOf(table, table.Feedback);
+            CommandLayoutText.Text = LayoutOf(table, table.Command);
+            FeedbackLayoutText.ToolTip = table.Feedback.Node;
+            CommandLayoutText.ToolTip = table.Command.Node;
+            RefreshFieldCounts();
             RefreshFieldValues();
         }
 
@@ -257,24 +335,24 @@ namespace Kean.Tools.RgvSimulatorGui
                 return;
             }
             var (feedback, command) = _fieldSource.Read();
-            foreach (var row in _fieldRows)
+            foreach (var row in _feedbackRows)
             {
-                if (row.Section == "反馈")
-                {
-                    row.Show(feedback != null && feedback.TryGetValue(row.Field.Key, out var v) ? v : null);
-                }
-                else
-                {
-                    row.Show(command != null && command.TryGetValue(row.Field.Key, out var v) ? v : null);
-                }
+                row.Show(feedback != null && feedback.TryGetValue(row.Field.Key, out var v) ? v : null);
             }
-            var error = _fieldRows.Select(r => r.Error).FirstOrDefault(e => !string.IsNullOrEmpty(e));
+            foreach (var row in _commandRows)
+            {
+                row.Show(command != null && command.TryGetValue(row.Field.Key, out var v) ? v : null);
+            }
+            // 没有命令可显示：右栏换成空状态提示
+            bool noCommand = command == null;
+            CommandEmptyHint.Visibility = noCommand ? Visibility.Visible : Visibility.Collapsed;
+            CommandScroll.Visibility = noCommand ? Visibility.Collapsed : Visibility.Visible;
+            CommandEmptyText.Text = _fieldSource.CommandEcho
+                ? "还没收到 WCS 写入的命令"
+                : "这类设备不回显命令区\n（WCS 写了什么看设备页的「最近写入」列或报文追踪）";
+            var error = AllFieldRows.Select(r => r.Error).FirstOrDefault(e => !string.IsNullOrEmpty(e));
             FieldErrorText.Text = error ?? "";
         }
-
-        private void OnFieldBeginEdit(object sender, DataGridBeginningEditEventArgs e) => _fieldEditing = true;
-
-        private void OnFieldEndEdit(object sender, DataGridCellEditEndingEventArgs e) => _fieldEditing = false;
 
         private void OnFieldBoxGotFocus(object sender, RoutedEventArgs e) => _fieldEditing = true;
 

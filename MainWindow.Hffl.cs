@@ -50,6 +50,8 @@ namespace Kean.Tools.RgvSimulatorGui
         private void InitHffl()
         {
             HfflGrid.ItemsSource = _hfflCars;
+            HfflCarPicker.ItemsSource = _hfflCars;
+            WirePicker(HfflCarPicker, HfflGrid);
             HfflGrid.SelectionChanged += (_, __) =>
             {
                 if (SelectedHfflCar is HfflCarVm car)

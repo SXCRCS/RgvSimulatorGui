@@ -9,6 +9,9 @@
                 <ui:ControlsDictionary/>
             </ResourceDictionary.MergedDictionaries>
 
+            <!-- 表格选中行的底色：主色淡色，后台按配色方案和亮/暗重设（MainWindow.ApplyAppearance） -->
+            <SolidColorBrush x:Key="RowSelectedBrush" Color="#1F10893E"/>
+
             <!-- 卡片容器：所有分组都用它，颜色全部取 WPF-UI 主题画刷，亮/暗主题自动切换 -->
             <Style x:Key="Card" TargetType="Border">
                 <Setter Property="Background" Value="{DynamicResource CardBackgroundFillColorDefaultBrush}"/>
@@ -20,22 +23,34 @@
 
             <!-- 页面标题 / 副标题 -->
             <Style x:Key="PageTitle" TargetType="TextBlock">
-                <Setter Property="FontSize" Value="24"/>
+                <Setter Property="FontSize" Value="22"/>
                 <Setter Property="FontWeight" Value="SemiBold"/>
                 <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}"/>
             </Style>
+            <!-- 副标题只占一行，放不下的省略，鼠标悬停看全文 -->
             <Style x:Key="PageSubtitle" TargetType="TextBlock">
                 <Setter Property="FontSize" Value="12"/>
-                <Setter Property="Margin" Value="0,2,0,0"/>
-                <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}"/>
+                <Setter Property="Margin" Value="0,3,0,0"/>
+                <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+                <Setter Property="ToolTip" Value="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+                <Setter Property="Foreground" Value="{DynamicResource TextFillColorTertiaryBrush}"/>
             </Style>
 
             <!-- 卡片内的分组小标题 -->
             <Style x:Key="Caption" TargetType="TextBlock">
-                <Setter Property="FontSize" Value="12"/>
+                <Setter Property="FontSize" Value="13"/>
                 <Setter Property="FontWeight" Value="SemiBold"/>
-                <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}"/>
+                <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+                <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}"/>
                 <Setter Property="Margin" Value="0,0,0,8"/>
+            </Style>
+
+            <!-- 卡片标题旁的灰色说明 -->
+            <Style x:Key="Hint" TargetType="TextBlock">
+                <Setter Property="FontSize" Value="12"/>
+                <Setter Property="VerticalAlignment" Value="Center"/>
+                <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+                <Setter Property="Foreground" Value="{DynamicResource TextFillColorTertiaryBrush}"/>
             </Style>
 
             <!-- 输入框上方的字段名 -->
@@ -47,14 +62,15 @@
 
             <!-- 一个"字段名 + 输入框"的小块 -->
             <Style x:Key="Field" TargetType="StackPanel">
-                <Setter Property="Margin" Value="0,0,12,4"/>
+                <Setter Property="Margin" Value="0,0,16,8"/>
             </Style>
 
             <!-- 操作区的小组标题（竖排在按钮左侧） -->
             <Style x:Key="GroupLabel" TargetType="TextBlock">
                 <Setter Property="FontSize" Value="12"/>
-                <Setter Property="Width" Value="64"/>
-                <Setter Property="VerticalAlignment" Value="Center"/>
+                <Setter Property="Width" Value="76"/>
+                <Setter Property="Margin" Value="0,7,0,0"/>
+                <Setter Property="VerticalAlignment" Value="Top"/>
                 <Setter Property="Foreground" Value="{DynamicResource TextFillColorTertiaryBrush}"/>
             </Style>
 
@@ -64,30 +80,187 @@
                 <Setter Property="MinWidth" Value="72"/>
             </Style>
 
-            <!-- 左侧导航：单选按钮做成 Fluent 风格的导航项（选中时左侧亮条） -->
+            <!-- 按钮组之间的竖分隔线 -->
+            <Style x:Key="VSep" TargetType="Border">
+                <Setter Property="Width" Value="1"/>
+                <Setter Property="Height" Value="20"/>
+                <Setter Property="Margin" Value="8,0,14,6"/>
+                <Setter Property="VerticalAlignment" Value="Center"/>
+                <Setter Property="Background" Value="{DynamicResource DividerStrokeColorDefaultBrush}"/>
+            </Style>
+
+            <!-- ===== 深色导航栏（亮 / 暗主题下都是深色，颜色写死不跟主题） ===== -->
+            <SolidColorBrush x:Key="NavBackground" Color="#0D1526"/>
+            <SolidColorBrush x:Key="NavLine" Color="#1E2A44"/>
+            <SolidColorBrush x:Key="NavText" Color="#DBE5F7"/>
+            <SolidColorBrush x:Key="NavMuted" Color="#61719A"/>
+            <SolidColorBrush x:Key="NavGroup" Color="#4B5B7C"/>
+            <SolidColorBrush x:Key="NavCyan" Color="#22D3EE"/>
+
+            <!-- 导航项：选中时青色渐变底 + 左侧青色亮条 -->
             <Style x:Key="NavItem" TargetType="RadioButton">
                 <Setter Property="GroupName" Value="Nav"/>
                 <Setter Property="Cursor" Value="Hand"/>
-                <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}"/>
+                <Setter Property="Foreground" Value="{StaticResource NavText}"/>
                 <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="RadioButton">
-                            <Border x:Name="Bd" Background="Transparent" CornerRadius="6" Padding="12,8" Margin="0,2">
+                            <Border x:Name="Bd" Background="Transparent" CornerRadius="8" Padding="12,8" Margin="0,1">
                                 <Grid>
-                                    <Border x:Name="Pill" Width="3" Height="18" CornerRadius="1.5" HorizontalAlignment="Left"
-                                            Margin="-12,0,0,0" Visibility="Collapsed"
-                                            Background="{DynamicResource AccentTextFillColorPrimaryBrush}"/>
+                                    <Border x:Name="Pill" Width="2" HorizontalAlignment="Left" Margin="-12,-8,0,-8" Visibility="Collapsed"
+                                            Background="{StaticResource NavCyan}"/>
                                     <ContentPresenter VerticalAlignment="Center"/>
                                 </Grid>
                             </Border>
                             <ControlTemplate.Triggers>
                                 <Trigger Property="IsMouseOver" Value="True">
-                                    <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}"/>
+                                    <Setter TargetName="Bd" Property="Background" Value="#0EFFFFFF"/>
                                 </Trigger>
                                 <Trigger Property="IsChecked" Value="True">
-                                    <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}"/>
+                                    <Setter TargetName="Bd" Property="Background">
+                                        <Setter.Value>
+                                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                                                <GradientStop Color="#2E22D3EE" Offset="0"/>
+                                                <GradientStop Color="#0022D3EE" Offset="1"/>
+                                            </LinearGradientBrush>
+                                        </Setter.Value>
+                                    </Setter>
                                     <Setter TargetName="Pill" Property="Visibility" Value="Visible"/>
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+            <!-- 导航项里的状态灯 / 图标 / 标题 / 运行摘要 -->
+            <Style x:Key="NavLed" TargetType="Ellipse">
+                <Setter Property="Width" Value="8"/>
+                <Setter Property="Height" Value="8"/>
+                <Setter Property="Margin" Value="2,0,4,0"/>
+                <Setter Property="VerticalAlignment" Value="Center"/>
+                <Setter Property="Fill" Value="#3B4A66"/>
+            </Style>
+            <Style x:Key="NavIcon" TargetType="ui:SymbolIcon">
+                <Setter Property="FontSize" Value="16"/>
+                <Setter Property="Margin" Value="-2,0,0,0"/>
+                <Setter Property="VerticalAlignment" Value="Center"/>
+                <Setter Property="Foreground" Value="#8A9BC0"/>
+            </Style>
+            <Style x:Key="NavTitle" TargetType="TextBlock">
+                <Setter Property="FontSize" Value="13.5"/>
+                <Setter Property="FontWeight" Value="SemiBold"/>
+                <Setter Property="Foreground" Value="{StaticResource NavText}"/>
+            </Style>
+            <Style x:Key="NavStatus" TargetType="TextBlock">
+                <Setter Property="FontSize" Value="11"/>
+                <Setter Property="Margin" Value="0,1,0,0"/>
+                <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+                <Setter Property="ToolTip" Value="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+                <Setter Property="Foreground" Value="{StaticResource NavMuted}"/>
+            </Style>
+            <Style x:Key="NavGroupLabel" TargetType="TextBlock">
+                <Setter Property="FontSize" Value="11"/>
+                <Setter Property="Margin" Value="12,14,0,4"/>
+                <Setter Property="Foreground" Value="{StaticResource NavGroup}"/>
+            </Style>
+
+            <!-- ===== 页面顶部的实时指标条 ===== -->
+            <!-- 第一格的主色渐变底，后台按配色方案重设（MainWindow.ApplyAppearance） -->
+            <LinearGradientBrush x:Key="KpiAccentBrush" StartPoint="0,0" EndPoint="1,1">
+                <GradientStop Color="#0E7490" Offset="0"/>
+                <GradientStop Color="#0891B2" Offset="1"/>
+            </LinearGradientBrush>
+            <DataTemplate x:Key="KpiTemplate">
+                <Border x:Name="Bd" Margin="0,0,10,0" CornerRadius="10" Padding="14,9" BorderThickness="1"
+                        Background="{DynamicResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel>
+                            <TextBlock x:Name="Lbl" Text="{Binding Label}" FontSize="11.5" Foreground="{DynamicResource TextFillColorTertiaryBrush}"/>
+                            <StackPanel Orientation="Horizontal" Margin="0,1,0,0">
+                                <TextBlock x:Name="Val" Text="{Binding Value}" FontFamily="Cascadia Mono, Consolas" FontSize="22"
+                                           Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
+                                <TextBlock x:Name="Unit" Text="{Binding Unit}" FontSize="11.5" Margin="5,0,0,4" VerticalAlignment="Bottom"
+                                           Foreground="{DynamicResource TextFillColorTertiaryBrush}"/>
+                            </StackPanel>
+                        </StackPanel>
+                        <Viewbox x:Name="Spark" Grid.Column="1" Stretch="Fill" Height="34" Margin="12,4,0,0" VerticalAlignment="Center" Visibility="Collapsed">
+                            <Canvas Width="200" Height="32">
+                                <Polygon Points="{Binding Area}" Fill="{DynamicResource RowSelectedBrush}"/>
+                                <Polyline Points="{Binding Points}" StrokeThickness="1.6" StrokeLineJoin="Round"
+                                          Stroke="{DynamicResource AccentTextFillColorPrimaryBrush}"/>
+                            </Canvas>
+                        </Viewbox>
+                    </Grid>
+                </Border>
+                <DataTemplate.Triggers>
+                    <DataTrigger Binding="{Binding Tone}" Value="run">
+                        <Setter TargetName="Val" Property="Foreground" Value="{DynamicResource AccentTextFillColorPrimaryBrush}"/>
+                    </DataTrigger>
+                    <DataTrigger Binding="{Binding Tone}" Value="ok">
+                        <Setter TargetName="Val" Property="Foreground" Value="{DynamicResource SystemFillColorSuccessBrush}"/>
+                    </DataTrigger>
+                    <DataTrigger Binding="{Binding Tone}" Value="bad">
+                        <Setter TargetName="Val" Property="Foreground" Value="{DynamicResource SystemFillColorCriticalBrush}"/>
+                    </DataTrigger>
+                    <DataTrigger Binding="{Binding IsSpark}" Value="True">
+                        <Setter TargetName="Spark" Property="Visibility" Value="Visible"/>
+                    </DataTrigger>
+                    <DataTrigger Binding="{Binding IsAccent}" Value="True">
+                        <Setter TargetName="Bd" Property="Background" Value="{DynamicResource KpiAccentBrush}"/>
+                        <Setter TargetName="Bd" Property="BorderBrush" Value="Transparent"/>
+                        <Setter TargetName="Lbl" Property="Foreground" Value="#CCFFFFFF"/>
+                        <Setter TargetName="Val" Property="Foreground" Value="White"/>
+                        <Setter TargetName="Unit" Property="Foreground" Value="#B3FFFFFF"/>
+                    </DataTrigger>
+                </DataTemplate.Triggers>
+            </DataTemplate>
+            <Style x:Key="KpiStrip" TargetType="ItemsControl">
+                <Setter Property="Margin" Value="0,0,-10,10"/>
+                <Setter Property="Focusable" Value="False"/>
+                <Setter Property="ItemTemplate" Value="{StaticResource KpiTemplate}"/>
+                <Setter Property="ItemsPanel">
+                    <Setter.Value>
+                        <ItemsPanelTemplate>
+                            <UniformGrid Rows="1"/>
+                        </ItemsPanelTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
+            <!-- 小地图卡片标题 -->
+            <Style x:Key="MapCard" TargetType="Border" BasedOn="{StaticResource Card}">
+                <Setter Property="Padding" Value="0"/>
+                <Setter Property="Width" Value="270"/>
+                <Setter Property="Margin" Value="10,0,0,0"/>
+            </Style>
+
+            <!-- 底部面板的页签（操作 / 日志）：选中时文字加深 + 下方主色短横 -->
+            <Style x:Key="PivotItem" TargetType="RadioButton">
+                <Setter Property="Cursor" Value="Hand"/>
+                <Setter Property="FontSize" Value="13"/>
+                <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}"/>
+                <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="RadioButton">
+                            <Grid Background="Transparent" Margin="0,0,18,0">
+                                <ContentPresenter Margin="0,8,0,10" VerticalAlignment="Center"/>
+                                <Border x:Name="Bar" Height="3" Width="18" CornerRadius="1.5" VerticalAlignment="Bottom" HorizontalAlignment="Center"
+                                        Visibility="Hidden" Background="{DynamicResource AccentTextFillColorPrimaryBrush}"/>
+                            </Grid>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}"/>
+                                </Trigger>
+                                <Trigger Property="IsChecked" Value="True">
+                                    <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}"/>
+                                    <Setter Property="FontWeight" Value="SemiBold"/>
+                                    <Setter TargetName="Bar" Property="Visibility" Value="Visible"/>
                                 </Trigger>
                             </ControlTemplate.Triggers>
                         </ControlTemplate>
@@ -99,12 +272,12 @@
             <Style x:Key="Swatch" TargetType="RadioButton">
                 <Setter Property="GroupName" Value="Scheme"/>
                 <Setter Property="Cursor" Value="Hand"/>
-                <Setter Property="Margin" Value="0,0,6,6"/>
+                <Setter Property="Margin" Value="0,0,8,0"/>
                 <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="RadioButton">
-                            <Grid Width="26" Height="26" Background="Transparent">
+                            <Grid Width="30" Height="30" Background="Transparent">
                                 <Ellipse x:Name="Ring" Stroke="{DynamicResource TextFillColorPrimaryBrush}" StrokeThickness="2" Visibility="Collapsed"/>
                                 <Ellipse Margin="4" Fill="{TemplateBinding Background}"/>
                                 <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
@@ -122,14 +295,170 @@
                 </Setter>
             </Style>
 
+            <!-- 页面与底部面板之间的拖动条：平时只露一根短横 -->
+            <Style x:Key="Splitter" TargetType="GridSplitter">
+                <Setter Property="Background" Value="Transparent"/>
+                <Setter Property="Cursor" Value="SizeNS"/>
+                <Setter Property="Focusable" Value="False"/>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="GridSplitter">
+                            <Grid Background="Transparent">
+                                <Border x:Name="Grip" Width="40" Height="4" CornerRadius="2" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                        Background="{DynamicResource ControlStrongStrokeColorDisabledBrush}"/>
+                            </Grid>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="Grip" Property="Background" Value="{DynamicResource AccentTextFillColorPrimaryBrush}"/>
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
             <!-- ===== 表格 ===== -->
 
-            <!-- 表格单元：淡黄底 = 可直接改（主题里的 Caution 背景，亮/暗都清楚） -->
-            <Style x:Key="CellEdit" TargetType="TextBlock">
-                <Setter Property="Background" Value="{DynamicResource SystemFillColorCautionBackgroundBrush}"/>
+            <!-- 列头：透明底、灰字、下方一条分隔线；左右两侧留拖动列宽的把手 -->
+            <Style x:Key="GridHeaderGripper" TargetType="Thumb">
+                <Setter Property="Width" Value="8"/>
+                <Setter Property="Background" Value="Transparent"/>
+                <Setter Property="Cursor" Value="SizeWE"/>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Thumb">
+                            <Border Background="{TemplateBinding Background}"/>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+            <Style x:Key="GridHeader" TargetType="DataGridColumnHeader">
+                <Setter Property="FontFamily" Value="Microsoft YaHei UI"/>
+                <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}"/>
+                <Setter Property="FontSize" Value="12"/>
+                <Setter Property="FontWeight" Value="SemiBold"/>
+                <Setter Property="Padding" Value="10,0"/>
+                <Setter Property="MinHeight" Value="34"/>
+                <Setter Property="HorizontalContentAlignment" Value="Left"/>
+                <Setter Property="VerticalContentAlignment" Value="Center"/>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="DataGridColumnHeader">
+                            <Grid>
+                                <Border Background="Transparent" BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}" BorderThickness="0,0,0,1"
+                                        Padding="{TemplateBinding Padding}">
+                                    <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                                      VerticalAlignment="{TemplateBinding VerticalContentAlignment}" RecognizesAccessKey="False"/>
+                                </Border>
+                                <Thumb x:Name="PART_LeftHeaderGripper" HorizontalAlignment="Left" Style="{StaticResource GridHeaderGripper}"/>
+                                <Thumb x:Name="PART_RightHeaderGripper" HorizontalAlignment="Right" Style="{StaticResource GridHeaderGripper}"/>
+                            </Grid>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
+            <!-- 单元格：去掉选中时的整格高亮和焦点框，选中效果交给行 -->
+            <Style x:Key="GridCell" TargetType="DataGridCell">
+                <Setter Property="Background" Value="Transparent"/>
+                <Setter Property="BorderThickness" Value="0"/>
+                <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}"/>
+                <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+                <Setter Property="Padding" Value="2,0"/>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="DataGridCell">
+                            <Border Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
+                                <ContentPresenter VerticalAlignment="Stretch" SnapsToDevicePixels="{TemplateBinding SnapsToDevicePixels}"/>
+                            </Border>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+            <!-- 可改的单元格：画成一个小输入框（浅底 + 细边），鼠标移上去 / 编辑中描主色边 -->
+            <Style x:Key="EditCell" TargetType="DataGridCell" BasedOn="{StaticResource GridCell}">
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="DataGridCell">
+                            <Border x:Name="Bd" Margin="4,5" CornerRadius="4" BorderThickness="1"
+                                    Background="{DynamicResource ControlFillColorDefaultBrush}"
+                                    BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}">
+                                <ContentPresenter VerticalAlignment="Center"/>
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ControlFillColorSecondaryBrush}"/>
+                                    <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource ControlStrongStrokeColorDefaultBrush}"/>
+                                </Trigger>
+                                <Trigger Property="IsEditing" Value="True">
+                                    <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ControlFillColorInputActiveBrush}"/>
+                                    <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource AccentTextFillColorPrimaryBrush}"/>
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+            <!-- 小输入框图例（表格右上角“带框的格子可双击修改”） -->
+            <Style x:Key="EditLegend" TargetType="Border">
+                <Setter Property="Width" Value="22"/>
+                <Setter Property="Height" Value="14"/>
+                <Setter Property="CornerRadius" Value="3"/>
+                <Setter Property="BorderThickness" Value="1"/>
                 <Setter Property="VerticalAlignment" Value="Center"/>
-                <Setter Property="Padding" Value="8,3"/>
-                <Setter Property="Margin" Value="2,0"/>
+                <Setter Property="Background" Value="{DynamicResource ControlFillColorDefaultBrush}"/>
+                <Setter Property="BorderBrush" Value="{DynamicResource ControlStrongStrokeColorDefaultBrush}"/>
+            </Style>
+
+            <!-- 行：底部分隔线；悬停淡灰；选中时主色淡底 + 左侧主色短竖条 -->
+            <Style x:Key="GridRow" TargetType="DataGridRow">
+                <Setter Property="Background" Value="Transparent"/>
+                <Setter Property="SnapsToDevicePixels" Value="True"/>
+                <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="DataGridRow">
+                            <Border x:Name="Bd" Background="Transparent" BorderThickness="0,0,0,1" SnapsToDevicePixels="True"
+                                    BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}">
+                                <Grid>
+                                    <SelectiveScrollingGrid>
+                                        <SelectiveScrollingGrid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </SelectiveScrollingGrid.ColumnDefinitions>
+                                        <SelectiveScrollingGrid.RowDefinitions>
+                                            <RowDefinition Height="*"/>
+                                            <RowDefinition Height="Auto"/>
+                                        </SelectiveScrollingGrid.RowDefinitions>
+                                        <DataGridCellsPresenter Grid.Column="1" ItemsPanel="{TemplateBinding ItemsPanel}"
+                                                                SnapsToDevicePixels="{TemplateBinding SnapsToDevicePixels}"/>
+                                        <DataGridDetailsPresenter Grid.Column="1" Grid.Row="1" Visibility="{TemplateBinding DetailsVisibility}"
+                                                                  SelectiveScrollingGrid.SelectiveScrollingOrientation="{Binding AreRowDetailsFrozen, ConverterParameter={x:Static SelectiveScrollingOrientation.Vertical}, Converter={x:Static DataGrid.RowDetailsScrollingConverter}, RelativeSource={RelativeSource AncestorType={x:Type DataGrid}}}"/>
+                                        <DataGridRowHeader Grid.RowSpan="2" SelectiveScrollingGrid.SelectiveScrollingOrientation="Vertical"
+                                                           Visibility="{Binding HeadersVisibility, ConverterParameter={x:Static DataGridHeadersVisibility.Row}, Converter={x:Static DataGrid.HeadersVisibilityConverter}, RelativeSource={RelativeSource AncestorType={x:Type DataGrid}}}"/>
+                                    </SelectiveScrollingGrid>
+                                    <Border x:Name="Pill" Width="3" Height="16" CornerRadius="1.5" HorizontalAlignment="Left" VerticalAlignment="Center"
+                                            Visibility="Collapsed" IsHitTestVisible="False" Background="{DynamicResource AccentTextFillColorPrimaryBrush}"/>
+                                </Grid>
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SubtleFillColorTertiaryBrush}"/>
+                                </Trigger>
+                                <Trigger Property="IsSelected" Value="True">
+                                    <Setter TargetName="Bd" Property="Background" Value="{DynamicResource RowSelectedBrush}"/>
+                                    <Setter TargetName="Pill" Property="Visibility" Value="Visible"/>
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
+            <!-- 单元格里的文字 -->
+            <Style x:Key="CellEdit" TargetType="TextBlock">
+                <Setter Property="VerticalAlignment" Value="Center"/>
+                <Setter Property="Padding" Value="7,0"/>
             </Style>
             <Style x:Key="CellEditNum" TargetType="TextBlock" BasedOn="{StaticResource CellEdit}">
                 <Setter Property="TextAlignment" Value="Right"/>
@@ -150,16 +479,20 @@
             <Style x:Key="CellReadNum" TargetType="TextBlock" BasedOn="{StaticResource CellRead}">
                 <Setter Property="TextAlignment" Value="Right"/>
             </Style>
+            <Style x:Key="CellMuted" TargetType="TextBlock" BasedOn="{StaticResource CellRead}">
+                <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}"/>
+            </Style>
             <Style x:Key="CellMono" TargetType="TextBlock" BasedOn="{StaticResource CellRead}">
-                <Setter Property="FontFamily" Value="Consolas"/>
+                <Setter Property="FontFamily" Value="Cascadia Mono, Consolas"/>
+                <Setter Property="FontSize" Value="12"/>
                 <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}"/>
             </Style>
             <Style x:Key="CellEditBox" TargetType="TextBox">
                 <Setter Property="BorderThickness" Value="0"/>
-                <Setter Property="Padding" Value="6,0"/>
+                <Setter Property="Padding" Value="5,0"/>
                 <Setter Property="MinHeight" Value="0"/>
                 <Setter Property="VerticalContentAlignment" Value="Center"/>
-                <Setter Property="Background" Value="{DynamicResource ControlFillColorInputActiveBrush}"/>
+                <Setter Property="Background" Value="Transparent"/>
                 <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}"/>
                 <Setter Property="CaretBrush" Value="{DynamicResource TextFillColorPrimaryBrush}"/>
             </Style>
@@ -170,29 +503,54 @@
                 <Setter Property="HorizontalAlignment" Value="Center"/>
                 <Setter Property="VerticalAlignment" Value="Center"/>
                 <Setter Property="MinWidth" Value="0"/>
+                <Setter Property="MinHeight" Value="0"/>
                 <Setter Property="Padding" Value="0"/>
                 <Setter Property="Margin" Value="0"/>
             </Style>
 
-            <!-- 表格里的字节输入框：平时看着跟普通单元格一样，点进去就能改 -->
-            <Style x:Key="CellMonoBox" TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
-                <Setter Property="FontFamily" Value="Consolas"/>
-                <Setter Property="FontSize" Value="12.5"/>
+            <!-- 表格里的字节输入框：平时是一个小输入框外观，点进去就能改 -->
+            <Style x:Key="CellMonoBox" TargetType="TextBox">
+                <Setter Property="FontFamily" Value="Cascadia Mono, Consolas"/>
+                <Setter Property="FontSize" Value="12"/>
                 <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}"/>
-                <Setter Property="Background" Value="Transparent"/>
-                <Setter Property="BorderThickness" Value="0"/>
-                <Setter Property="Padding" Value="8,2"/>
+                <Setter Property="CaretBrush" Value="{DynamicResource TextFillColorPrimaryBrush}"/>
+                <Setter Property="SelectionBrush" Value="{DynamicResource AccentTextFillColorPrimaryBrush}"/>
+                <Setter Property="Background" Value="{DynamicResource ControlFillColorDefaultBrush}"/>
+                <Setter Property="BorderBrush" Value="{DynamicResource ControlStrokeColorDefaultBrush}"/>
+                <Setter Property="BorderThickness" Value="1"/>
+                <Setter Property="Padding" Value="6,0"/>
+                <Setter Property="Margin" Value="4,5"/>
                 <Setter Property="VerticalContentAlignment" Value="Center"/>
                 <Setter Property="VerticalAlignment" Value="Stretch"/>
                 <Setter Property="AcceptsReturn" Value="False"/>
-                <Style.Triggers>
-                    <Trigger Property="IsKeyboardFocused" Value="True">
-                        <Setter Property="Background" Value="{DynamicResource ControlFillColorInputActiveBrush}"/>
-                    </Trigger>
-                </Style.Triggers>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="TextBox">
+                            <Border x:Name="Bd" CornerRadius="4" Background="{TemplateBinding Background}"
+                                    BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}">
+                                <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}" VerticalAlignment="Center"
+                                              Focusable="False" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Hidden"/>
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource ControlStrongStrokeColorDefaultBrush}"/>
+                                </Trigger>
+                                <Trigger Property="IsKeyboardFocused" Value="True">
+                                    <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ControlFillColorInputActiveBrush}"/>
+                                    <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource AccentTextFillColorPrimaryBrush}"/>
+                                </Trigger>
+                                <Trigger Property="IsReadOnly" Value="True">
+                                    <Setter TargetName="Bd" Property="Background" Value="Transparent"/>
+                                    <Setter TargetName="Bd" Property="BorderBrush" Value="Transparent"/>
+                                    <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}"/>
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
             </Style>
 
-            <!-- 三张设备表共用的外观 -->
+            <!-- 设备表共用的外观 -->
             <Style x:Key="DeviceGrid" TargetType="DataGrid" BasedOn="{StaticResource {x:Type DataGrid}}">
                 <Setter Property="AutoGenerateColumns" Value="False"/>
                 <Setter Property="CanUserAddRows" Value="False"/>
@@ -203,13 +561,18 @@
                 <Setter Property="HeadersVisibility" Value="Column"/>
                 <Setter Property="SelectionMode" Value="Single"/>
                 <Setter Property="SelectionUnit" Value="FullRow"/>
-                <Setter Property="GridLinesVisibility" Value="Horizontal"/>
-                <Setter Property="HorizontalGridLinesBrush" Value="{DynamicResource DividerStrokeColorDefaultBrush}"/>
+                <Setter Property="GridLinesVisibility" Value="None"/>
                 <Setter Property="Background" Value="Transparent"/>
+                <Setter Property="RowBackground" Value="Transparent"/>
+                <Setter Property="AlternatingRowBackground" Value="Transparent"/>
                 <Setter Property="BorderThickness" Value="0"/>
-                <Setter Property="RowHeight" Value="36"/>
+                <Setter Property="RowHeight" Value="38"/>
                 <Setter Property="ColumnHeaderHeight" Value="34"/>
                 <Setter Property="FontSize" Value="12.5"/>
+                <Setter Property="FontFamily" Value="Cascadia Mono, Consolas, Microsoft YaHei UI"/>
+                <Setter Property="ColumnHeaderStyle" Value="{StaticResource GridHeader}"/>
+                <Setter Property="CellStyle" Value="{StaticResource GridCell}"/>
+                <Setter Property="RowStyle" Value="{StaticResource GridRow}"/>
                 <Setter Property="HorizontalScrollBarVisibility" Value="Auto"/>
                 <Setter Property="VerticalScrollBarVisibility" Value="Auto"/>
                 <Setter Property="EnableRowVirtualization" Value="False"/>
@@ -218,7 +581,7 @@
             <!-- 状态小胶囊（连接数、输送线状态等） -->
             <Style x:Key="Pill" TargetType="Border">
                 <Setter Property="CornerRadius" Value="10"/>
-                <Setter Property="Padding" Value="8,1"/>
+                <Setter Property="Padding" Value="9,2"/>
                 <Setter Property="HorizontalAlignment" Value="Left"/>
                 <Setter Property="VerticalAlignment" Value="Center"/>
                 <Setter Property="Margin" Value="6,0"/>
