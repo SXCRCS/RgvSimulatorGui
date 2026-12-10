@@ -1,37 +1,97 @@
 // 合肥项目配置（设计文档第 6 节）。启动时按 database 段从 RCS 在用的 SQL Server 库（SSRCS_SXCHFFL）只读取地图和设备清单，
 // 读成功写快照 cells.csv / devices.json（+ snapshot.json 记时间）；库连不上或 --offline 时用快照。
 {
-  "project": "hefei",
+  "project": "chongqing",
   // 读 Connections 段（server 名 → 监听地址）和 Database:Default（库连接，账号密码只在运行时读，不抄过来）。
-  // 相对本文件；在输出目录里找不到时沿上级目录找 合肥四向车/程序/最新/SXC_ServerHFFL/RCS.Presentation.Rest/appsettings.json
-  "rcsAppsettings": "../../../../../合肥四向车/程序/最新/SXC_ServerHFFL/RCS.Presentation.Rest/appsettings.json",
+  // 相对本文件；在输出目录里找不到时沿上级目录找 SXC_CQ/RCS.Presentation.Rest/appsettings.json
+  "rcsAppsettings": "../../../../../SXC_CQ/RCS.Presentation.Rest/appsettings.json",
   // 从库读的两条 select（只读）
   "database": {
     // 货位地图：6 列 cell,tier,bay,row,code,device。世仓车按层列排定位，库里没有二维码，code 取 WCS_CELL.cell_Id（唯一）；
     // device = cell_code_wms 里的关联设备号（提升机车位 1500x、输送线口、巷道口）；已删除的货位不进地图
     "cells": "select cell_code as cell, f_z as tier, f_x as bay, f_y as row, cast(cell_Id as int) as code, nullif(cell_code_wms, '') as device from WCS_CELL where isnull(is_delete, 0) = 0 order by f_z, f_x, f_y",
     // 设备清单：T_DEVICE_MAIN（输送线、提升机、巷道、扫码器、安全门）+ WCS_DEVICE（车 device_kind=3、巷道口）；params 原样取 DEVICE_PARAMS
-    "devices": "select cast(DEVICE_ID as int) as id, 't_device_main' as source, DEVICE_TYPE as type, DEVICE_DRIVER as driver, cast(null as nvarchar(100)) as name, 0 as disabled, DEVICE_PARAMS as params from T_DEVICE_MAIN union all select DeviceNo, 'wcs_device', case when device_kind = 3 then 'Vehicle' else DEVICE_TYPE end, DEVICE_DRIVER, device_name, case when isnull(DEVCE_DISABLE, 0) <> 0 then 1 else 0 end, DEVICE_PARAMS from WCS_DEVICE order by 2, 1"
+    "devices": "select cast(DEVICE_ID as int) as id, 't_device_main' as source, DEVICE_TYPE as type, DEVICE_DRIVER as driver, cast(null as nvarchar(100)) as name, 0 as disabled, DEVICE_PARAMS as params from T_DEVICE_MAIN union all select DeviceNo, 'wcs_device', case when device_kind = 3 then 'Vehicle' else DEVICE_TYPE end, DEVICE_DRIVER, device_name, case when isnull(DEVCE_DISABLE, 0) <> 0 then 1 else 0 end, DEVICE_PARAMS from WCS_DEVICE order by 2, 1",
+    // WCS 路径（只做线路自检：每条两头都是输送线的，要能在 conveyorRoutes 上走通），两列 start、dst
+    "routes": "select ROUTE_START as start, ROUTE_END as dst from T_DEVICE_ROUTE where ROUTE_FLAG = 1"
   },
   // 快照（也是 --offline / 回放用的数据）
   "cells": "cells.csv",
   "devices": "devices.json",
-  "opcua": { "namespaceIndex": 3, "nodeTemplate": "{server}.{tag}" },
+  "opcua": {
+    "namespaceIndex": 3,
+    "nodeTemplate": "{server}.{tag}"
+  },
   // 合肥提升机 15001–15004 是 OPC 10 字节 PLC 协议（不是智世 Modbus）：用通用握手型行为，配置在 config/behaviors/hefei-elevator.json
   "behaviors": [
-    { "match": { "connection": "SiemensPlcVehical*" }, "behavior": "ShicangRgv",  "protocol": "shicang-rgv" },
-    { "match": { "type": "Elevator" },                 "behavior": "Handshake",   "spec": "hefei-elevator" },
-    { "match": { "type": "Conveyor" },                 "behavior": "PlcConveyor", "protocol": "plc-conveyor-10b" },
-    { "match": { "type": "Scanner|SafetyDoor" },       "behavior": "Passive" }
+    {
+      "match": { "connection": "SiemensPlcVehical*" },
+      "behavior": "ShicangRgv",
+      "protocol": "shicang-rgv"
+    },
+    {
+      "match": { "type": "Elevator" },
+      "behavior": "Handshake",
+      "spec": "hefei-elevator"
+    },
+    {
+      "match": { "type": "Conveyor" },
+      "behavior": "PlcConveyor",
+      "protocol": "plc-conveyor-10b"
+    },
+    {
+      "match": { "type": "Scanner|SafetyDoor" },
+      "behavior": "Passive"
+    }
   ],
   "params": {
-    "ShicangRgv": { "stepMs": 1000, "workMs": 1500, "acceptHoldMs": 300, "bufferHoldMs": 500 },
-    "PlcConveyor": { "runMs": 1500 },
-    "hefei-elevator": { "layerMs": 1500, "workMs": 2000 }
+    "ShicangRgv": {
+      "stepMs": 1000,
+      "workMs": 1500,
+      "acceptHoldMs": 300,
+      "bufferHoldMs": 500
+    },
+    "PlcConveyor": { "runMs": 8500 },
+    "hefei-elevator": {
+      "layerMs": 8500,
+      "workMs": 8000
+    }
   },
-  // 提升机按握手型行为自己跑，还没接交互层的对接规则，暂不写输送线 ⇄ 提升机对接（库里提升机参数 conveyor1..5 就是各层对接口）
+  // 输送线 ⇄ 提升机对接：库里提升机参数 conveyor1..5 就是各层对接口（15001 的 conveyor2 = 22001 → 22001 在 2 层对接 15001），自动生成。
+  // 线路里挨着提升机、又不在参数里的那一头（如 12022）都在 floorTier 层：合肥出库都下到一层出口、入库都从一层上，所以是 1，不用手写 docks
   "docks": [],
-  "rules": ["../rules/standard.json"],
+  "docksFromParams": {
+    "prefix": "conveyor",
+    "side": "rack",
+    "floorTier": 1
+  },
+  // 输送线实物线路：一对括号一条，按顺序写设备号，提升机写在中间（层按上面的对接关系自动算）。分叉点在几条线路里各写一次。
+  // 货到端头时按"本节 → 货的目标"在线路上找下一台；启动时拿 WCS 路径（database.routes）自检，走不通的打在日志里。
+  // 例：(22003,15003,12074,12073,12051)
+  "conveyorRoutes": [
+    //"(12120,15001,12022,12024,12021,12015,12016,12006,12005,12004)",
+    //"(22001,15001,12022,12024,12015,12016,12006,12005,12004)"
+  ],
+  "rules": [ "../rules/standard.json" ],
   // 车的初始位置（层-列-排），可选；没写的车接着上一台往后找图上的空货位
-  "start": { "1001": "01-02-02" }
+  "start": {
+    "1021": "01-01-01",
+    "1022": "01-01-02",
+    "1023": "01-02-03",
+    "1024": "02-02-02",
+    "1025": "02-09-03",
+    "1026": "02-08-03",
+    "1027": "02-10-03",
+    "1028": "02-12-03",
+    "1029": "02-12-01",
+    "1030": "02-12-04",
+    "1031": "02-12-05",
+    "1032": "02-06-03",
+    "1033": "02-25-03",
+    "1034": "02-24-03",
+    "1035": "02-23-03",
+    "1036": "03-12-03",
+    "1037": "03-22-03",
+    "1038": "03-22-01"
+  }
 }

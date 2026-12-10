@@ -55,8 +55,7 @@ namespace Kean.Tools.RgvSimulatorGui
         private static ICodeMap CarMap => ManualProject("ZhishiRgv")?.Map;
 
         /// <summary>日志文件（按天一个）：界面上往下滚看不到的老日志都能在这里翻到</summary>
-        private static readonly string LogFolder = System.IO.Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RgvSimulatorGui", "logs");
+        private static readonly string LogFolder = AppPaths.LogFolder;
         private static readonly string LogFile = System.IO.Path.Combine(LogFolder, $"{DateTime.Now:yyyyMMdd}.log");
 
         /// <summary>配色方案：Color 为 null 表示跟随 Windows 系统强调色</summary>
@@ -74,8 +73,7 @@ namespace Kean.Tools.RgvSimulatorGui
             new("system", "跟随系统", null)
         };
 
-        private static readonly string AppearanceFile = System.IO.Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RgvSimulatorGui", "appearance.txt");
+        private static readonly string AppearanceFile = AppPaths.AppearanceFile;
 
         private AccentScheme _scheme = Schemes[0];
         private ApplicationTheme _theme = ApplicationTheme.Light;
@@ -101,6 +99,7 @@ namespace Kean.Tools.RgvSimulatorGui
             WirePicker(ConveyorPicker, ConveyorGrid);
             InitHffl();                         // OPC 四向车页（MainWindow.Hffl.cs）
             InitGalaxis();                      // 穿梭板 TCP 页（MainWindow.Galaxis.cs）
+            InitRfid();                         // RFID 读写器页（MainWindow.Rfid.cs）
             CarGrid.SelectionChanged += OnSelectionChanged;
             _timer.Tick += (_, __) => OnTick();
             BuildSchemePicker();
@@ -112,14 +111,16 @@ namespace Kean.Tools.RgvSimulatorGui
                 UpdateBottomPanel();
                 // FluentWindow 加载背景材质时会把强调色刷回系统色，等首帧渲染完再套一次方案
                 Dispatcher.BeginInvoke(new Action(ApplyAppearance), DispatcherPriority.ContextIdle);
-                if (ManualProject("ZhishiRgv")?.Start is { Count: > 0 } start)
-                {
-                    LocationsBox.Text = string.Join(",", start.Values);   // project.json 的 start 作"初始码值"默认值
-                }
+                ApplyProjectDefaults();   // project.json 的 start 作"初始码值"默认值
                 if (Scenario == null)
                 {
                     // yzc 不是回放（--scenario）：按各项目的 project.json 自动建好全部设备
                     _ = BuildProjectsAsync();
+                }
+                if (Projects.Count == 0 && Scenario == null && ControlPort == 0)
+                {
+                    // yzc 直接启动先不加载项目：界面出来后弹框选（之后在「设置」页随时换、停、多选）
+                    Dispatcher.BeginInvoke(new Action(async () => await ChooseProjectsAsync()), DispatcherPriority.ContextIdle);
                 }
                 Log($"日志文件：{LogFile}（窗口里只留最近一段，完整的在这个文件里）");
                 LogProject();
@@ -136,6 +137,7 @@ namespace Kean.Tools.RgvSimulatorGui
                 StopCars();
                 StopHffl();
                 StopGalaxis();
+                StopRfid();
                 StopHoists();
                 StopConveyors();
             };
@@ -169,6 +171,19 @@ namespace Kean.Tools.RgvSimulatorGui
 
         // ===== 公共：定时器 / 状态 / 页面切换 / 主题 =====
 
+        /// <summary>输送线行（近百行）只在输送线页显示时刷新；导航状态、指标直接读设备，不靠这些行</summary>
+        private void RefreshConveyorRows()
+        {
+            if (ConveyorPage.Visibility != Visibility.Visible)
+            {
+                return;
+            }
+            foreach (var conveyor in _conveyors)
+            {
+                conveyor.Refresh();
+            }
+        }
+
         private void OnTick()
         {
             foreach (var car in _cars)
@@ -180,12 +195,10 @@ namespace Kean.Tools.RgvSimulatorGui
             {
                 hoist.Refresh();
             }
-            foreach (var conveyor in _conveyors)
-            {
-                conveyor.Refresh();
-            }
+            RefreshConveyorRows();
             TickHffl();
             TickGalaxis();
+            TickRfid();
             SampleRates();
             RefreshNavStatus();
             RefreshDashboard();
@@ -201,7 +214,7 @@ namespace Kean.Tools.RgvSimulatorGui
         /// <summary>任何一类设备还在跑就保持定时器；全停了才停</summary>
         private void UpdateTimer()
         {
-            bool any = _cars.Count > 0 || _hoists.Count > 0 || _conveyorGroups.Count > 0 || _opcGroups.Count > 0 || _galaxisHosts.Count > 0;
+            bool any = _cars.Count > 0 || _hoists.Count > 0 || _conveyorGroups.Count > 0 || _opcGroups.Count > 0 || _galaxisHosts.Count > 0 || _rfids.Count > 0;
             if (any && !_timer.IsEnabled)
             {
                 _timer.Start();
@@ -231,6 +244,7 @@ namespace Kean.Tools.RgvSimulatorGui
                 : "设备表：按上面的参数生成（标签 = DB{写DB}.{偏移}，每台 10 字节）";
             RefreshHfflStatus();
             RefreshGalaxisStatus();
+            RefreshRfidStatus();
             UpdateTimer();
             RefreshNavStatus();
             RefreshDashboard();
@@ -243,6 +257,7 @@ namespace Kean.Tools.RgvSimulatorGui
             HoistNavStatus.Text = Summary(_hoists.Count, _hoists.Count(h => h.IsConnected), _hoists.Select(h => h.Port));
             RefreshHfflNavStatus();
             RefreshGalaxisNavStatus();
+            RefreshRfidNavStatus();
             RefreshNavLeds();
             var worlds = Worlds().ToList();
             RuleNavStatus.Text = worlds.Count == 0 ? "未启用" : $"{worlds.Sum(w => w.Engine.Rules.Rules.Count)} 条规则 · {worlds.Sum(w => w.Engine.Instances.Count)} 个实例";
@@ -296,11 +311,13 @@ namespace Kean.Tools.RgvSimulatorGui
             GalaxisPage.Visibility = page == "galaxis" ? Visibility.Visible : Visibility.Collapsed;
             HoistPage.Visibility = page == "hoist" ? Visibility.Visible : Visibility.Collapsed;
             ConveyorPage.Visibility = page == "conveyor" ? Visibility.Visible : Visibility.Collapsed;
+            RfidPage.Visibility = page == "rfid" ? Visibility.Visible : Visibility.Collapsed;
             FieldPage.Visibility = page == "fields" ? Visibility.Visible : Visibility.Collapsed;
             RulePage.Visibility = page == "rules" ? Visibility.Visible : Visibility.Collapsed;
             SettingsPage.Visibility = page == "settings" ? Visibility.Visible : Visibility.Collapsed;
             UpdateBottomPanel();
             // 切过去马上刷一次，不等下一拍定时器
+            RefreshConveyorRows();
             RefreshDashboard();
             RefreshFieldDevices();
             RefreshFieldValues();
@@ -406,6 +423,11 @@ namespace Kean.Tools.RgvSimulatorGui
             var tint = _scheme.Color ?? ApplicationAccentColorManager.SystemAccent;
             Application.Current.Resources["RowSelectedBrush"] = new SolidColorBrush(
                 Color.FromArgb(_theme == ApplicationTheme.Dark ? (byte)0x38 : (byte)0x1F, tint.R, tint.G, tint.B));
+            // 深色导航的选中态：主色往白色调亮一些（深底上才看得清），亮条用它、选中底色用它的半透明渐变
+            var bright = Color.FromRgb((byte)(tint.R + (255 - tint.R) * 0.35), (byte)(tint.G + (255 - tint.G) * 0.35), (byte)(tint.B + (255 - tint.B) * 0.35));
+            Application.Current.Resources["NavAccentBrush"] = new SolidColorBrush(bright);
+            Application.Current.Resources["NavSelectedBrush"] = new LinearGradientBrush(
+                Color.FromArgb(0x33, bright.R, bright.G, bright.B), Color.FromArgb(0x00, bright.R, bright.G, bright.B), new Point(0, 0), new Point(1, 0));
             // 指标条第一格：主色由深到浅的渐变
             Application.Current.Resources["KpiAccentBrush"] = new LinearGradientBrush(
                 Color.FromRgb((byte)(tint.R * 0.78), (byte)(tint.G * 0.78), (byte)(tint.B * 0.78)), tint, new Point(0, 0), new Point(1, 1));
@@ -805,7 +827,7 @@ namespace Kean.Tools.RgvSimulatorGui
                 }
                 template = BuildConveyors(server, startId, count, offset, db);
             }
-            int port = Math.Clamp(ParseInt(ConveyorPortBox.Text, 49320), 1, 65535);
+            int port = Math.Clamp(ParseInt(ConveyorPortBox.Text, 55100), 1, 65535);
             var project = ManualProject("PlcConveyor");
             await StartConveyorGroupAsync(project, ProjectLabel(project, true), null, port, template, ConveyorRunMs());
         }
@@ -826,13 +848,13 @@ namespace Kean.Tools.RgvSimulatorGui
                 Server = t.Server,
                 ReadTag = t.ReadTag,
                 WriteTag = t.WriteTag,
+                NodeTemplate = t.NodeTemplate,
                 Next = t.Next,
                 RunMs = runMs,
                 Table = t.Table ?? Protocol.ProtocolCatalog.Current.PlcConveyor
             }));
 
-            string pkiRoot = System.IO.Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RgvSimulatorGui", "pki");
+            string pkiRoot = AppPaths.PkiRoot;
             var config = ConveyorOpcServer.BuildConfiguration(port, pkiRoot);
             ConveyorStartBtn.IsEnabled = false;
             group.Server = await TryStartConveyorServerAsync(config, pkiRoot, group.Devices, extra, port);
@@ -870,12 +892,14 @@ namespace Kean.Tools.RgvSimulatorGui
             int ns = group.Namespace = opcServer.NodeManager.ConveyorNamespaceIndex;
             string endpoint = group.Endpoint;
             Log($"输送线已启动（{label}）：{endpoint}，{group.Devices.Count} 台" + (extra?.Count > 0 ? $"，另挂节点 {extra.Count} 组（被动设备、握手型设备）" : "") + $"，命名空间索引 ns={ns}");
-            // RCS 侧是按设备表里的 server 名去取地址、再拼 ns=3;s={server}.{readTag} 订阅的，这里把该填的东西直白打出来
+            // RCS 侧是按设备表里的 server 名去取地址、再按节点模板拼 ns=3;s=… 订阅的，这里把该填的东西直白打出来
             if (group.Devices.Count > 0)
             {
                 var first = group.Devices[0];
+                var writer = group.Devices.FirstOrDefault(d => d.WriteNodeId != null);
                 Log($"RCS 的 appsettings.json 要有：Connections:OpcUa:{first.Server} = {endpoint}（设备表里这些设备的 server 参数也必须是 {first.Server}）");
-                Log($"RCS 订阅的节点：ns={ns};s={first.Server}.{first.ReadTag}（写是 ns={ns};s={first.Server}.{first.WriteTag}）");
+                Log($"RCS 订阅的节点：ns={ns};s={first.ReadNodeId}" + (writer != null ? $"（写如 ns={ns};s={writer.WriteNodeId}）" : "（都没有下行标签）")
+                    + $"；有下行的 {group.Devices.Count(d => d.WriteNodeId != null)} / {group.Devices.Count} 台");
             }
             Log($"命名空间表：{opcServer.NodeManager.DescribeNamespaces()}");
             if (ns != 3)

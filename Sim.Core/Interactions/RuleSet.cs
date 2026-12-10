@@ -52,14 +52,15 @@ namespace Kean.Tools.RgvSimulatorGui.Interactions
             ["passive"] = Array.Empty<string>()
         };
 
-        /// <summary>关系函数及参数个数（第 7.2 节，固定 5 个）</summary>
+        /// <summary>关系函数及参数个数（第 7.2 节；toward 是按线路表找下一台，后加的）</summary>
         public static readonly Dictionary<string, int> Functions = new()
         {
             ["deviceAt"] = 1,
             ["dock"] = 1,
             ["dockAt"] = 3,
             ["next"] = 1,
-            ["layerOf"] = 1
+            ["layerOf"] = 1,
+            ["toward"] = 2
         };
 
         /// <summary>函数返回的非设备值能读的成员：对接（dock）、货位（cell）、货物（cargo）</summary>

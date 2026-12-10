@@ -744,6 +744,7 @@ namespace Kean.Tools.RgvSimulatorGui.Interactions
                 "dockAt" => _engine._world.DockAt(args[0], args[1], args[2]),
                 "next" => _engine._world.Next(args[0]),
                 "layerOf" => _engine._world.LayerOf(args[0]),
+                "toward" => _engine._world.Toward(args[0], args[1]),
                 _ => throw new InvalidOperationException($"函数 {function} 不存在")
             };
         }

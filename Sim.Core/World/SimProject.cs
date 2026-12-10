@@ -12,9 +12,16 @@ namespace Kean.Tools.RgvSimulatorGui.World
     /// <summary>devices.json 里的一台设备，加上按 project.json 匹配出的行为类、字段表和监听端点</summary>
     internal sealed record ProjectDevice(
         int Id, string Type, string Connection, string Server,
-        string Behavior, string Protocol, string Endpoint, JsonObject Params, string Spec = null);
+        string Behavior, string Protocol, string Endpoint, JsonObject Params, string Spec = null, string NodeTemplate = null)
+    {
+        /// <summary>读节点名（按 <see cref="NodeTemplate"/> 拼）；没有读标签为 null</summary>
+        public string ReadNode => Transport.OpcNodeName.Of(NodeTemplate, Server, (string)Params["readTag"]);
 
-    /// <summary>输送线 ⇄ 提升机对接（库里没有，project.json 手写）</summary>
+        /// <summary>写节点名；没有写标签（没有下行）为 null</summary>
+        public string WriteNode => Transport.OpcNodeName.Of(NodeTemplate, Server, (string)Params["writeTag"]);
+    }
+
+    /// <summary>输送线 ⇄ 提升机对接（project.json 的 docks 手写，或按 docksFromParams 从提升机参数生成）</summary>
     internal sealed record Dock(int Hoist, int Tier, string Side, int Conveyor);
 
     /// <summary>
@@ -39,7 +46,8 @@ namespace Kean.Tools.RgvSimulatorGui.World
         public IReadOnlyList<ProjectDevice> Devices { get; private set; } = Array.Empty<ProjectDevice>();
         public string AppsettingsPath { get; private set; }
         public int OpcNamespace { get; private set; } = 3;
-        public string NodeTemplate { get; private set; } = "{server}.{tag}";
+        /// <summary>OPC 节点名模板（project.json 的 opcua.nodeTemplate）；appsettings 的 Connections:OpcUaNode 按 server 覆盖它</summary>
+        public string NodeTemplate { get; private set; } = Transport.OpcNodeName.Legacy;
 
         /// <summary>行为类名 → 参数（如 ZhishiRgv → { stepMs, workMs, busyHoldMs }）</summary>
         public Dictionary<string, JsonObject> Params { get; } = new(StringComparer.OrdinalIgnoreCase);
@@ -48,7 +56,23 @@ namespace Kean.Tools.RgvSimulatorGui.World
         public JsonObject ParamsOf(string behavior) => Params.TryGetValue(behavior, out var value) ? value : null;
 
         public Dictionary<int, int?> SharedCodes { get; } = new();
+
+        /// <summary>RFID 读写器：appsettings 的 Connections:Rfid（名称 → 现场地址 IP:端口）</summary>
+        public SortedDictionary<string, string> RfidReaders { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>引用某台 RFID 读写器的设备（设备参数 rfid = 名称，即入口输送线）</summary>
+        public IEnumerable<int> RfidEntriesOf(string reader) =>
+            Devices.Where(d => string.Equals(d.Params?["rfid"]?.ToString(), reader, StringComparison.OrdinalIgnoreCase)).Select(d => d.Id);
         public List<Dock> Docks { get; } = new();
+
+        /// <summary>输送线实物线路（conveyorRoutes）；没配是空的，输送线按设备表的"下一节"走</summary>
+        public ConveyorRoutes Routes { get; private set; } = ConveyorRoutes.Empty;
+
+        /// <summary>线路里挨着提升机、不在提升机参数里的输送线所在层（docksFromParams.floorTier）；null = 不自动补</summary>
+        private int? _floorTier;
+
+        /// <summary>从库读到的 WCS 路径（database.routes），线路自检用；没读库是 null</summary>
+        private List<(int Start, int End)> _rcsRoutes;
 
         /// <summary>车号 → 初始码值（project.json 的 start，已换算成码值）</summary>
         public SortedDictionary<int, int> Start { get; } = new();
@@ -140,11 +164,22 @@ namespace Kean.Tools.RgvSimulatorGui.World
             CheckBehaviors(behaviors);
             Devices = devices.Select(d => Match(d, behaviors, connections)).ToList();
 
+            // yzc RFID 读写器不在设备表里：取 appsettings 的 Connections:Rfid（名称 → 现场地址），入口输送线参数 rfid 引用名称
+            foreach (var ((kind, server), address) in connections)
+            {
+                if (string.Equals(kind, "Rfid", StringComparison.OrdinalIgnoreCase))
+                {
+                    RfidReaders[server] = address;
+                }
+            }
+
             // 货位地图（提升机车位缺层按 devices.json 里的提升机查）
             var hoists = Devices.Where(d => string.Equals(d.Type, "Elevator", StringComparison.OrdinalIgnoreCase)).Select(d => d.Id).ToList();
             Map = CellMap.Load(cellsPath, SharedCodes, hoists, Errors);
 
             LoadDocks(root["docks"] as JsonArray);
+            DocksFromParams(root["docksFromParams"] as JsonObject);
+            LoadRoutes(root["conveyorRoutes"] as JsonArray);
             LoadStart(root["start"] as JsonObject);
         }
 
@@ -203,6 +238,7 @@ namespace Kean.Tools.RgvSimulatorGui.World
                 SnapshotTime = now;
                 FromDatabase = true;
                 DataSource = $"{description}（{cells.Count} 格、{devices.Count} 台，已写快照）";
+                ReadRcsRoutes(db, (string)database["routes"]);
             }
             catch (Exception ex)
             {
@@ -378,7 +414,11 @@ namespace Kean.Tools.RgvSimulatorGui.World
                 {
                     foreach (var (server, address) in servers)
                     {
-                        result[(kind, server)] = (string)address;
+                        // 有的 RCS 在这一层还嵌了一层（如 Tcp:Server:{名字}、Tcp:Client:{}），不是「名字 → 地址」的直接跳过
+                        if (address is JsonValue value && value.TryGetValue(out string text))
+                        {
+                            result[(kind, server)] = text;
+                        }
                     }
                 }
             }
@@ -416,14 +456,36 @@ namespace Kean.Tools.RgvSimulatorGui.World
             {
                 // yzc 传输方式取字段表的 transport（modbus / opcua）；没有字段表（被动设备）按 OPC；字段表没加载时才按连接名猜
                 var table = Protocol.ProtocolCatalog.Current?.Find(protocol);
-                string kind = table != null ? (table.IsModbus ? "Modbus" : "OpcUa")
+                string kind = table != null ? (table.IsModbus ? "Modbus" : table.IsTcp ? "Tcp" : "OpcUa")
                     : protocol != null && Protocol.ProtocolCatalog.Current == null && connection.Contains("Modbus", StringComparison.OrdinalIgnoreCase) ? "Modbus" : "OpcUa";
                 if (!connections.TryGetValue((kind, server), out endpoint) && AppsettingsPath != null)
                 {
                     Warnings.Add($"设备 {device.Id}（{behavior}）的 server「{server}」在 appsettings 的 Connections:{kind} 里没有");
                 }
             }
-            return new ProjectDevice(device.Id, device.Type, connection, server, behavior, protocol, endpoint, device.Params, spec);
+            return new ProjectDevice(device.Id, device.Type, connection, server, behavior, protocol, endpoint, device.Params, spec, NodeTemplateOf(server, connections));
+        }
+
+        /// <summary>
+        /// 这个 server 上的 OPC 节点名模板：appsettings 配了 Connections:OpcUaNode:{server}（如 ns=3;s="{tag}"）就按它，
+        /// 否则用 project.json 的 opcua.nodeTemplate。ns 和本项目的 namespaceIndex 不一致时提示一次（模拟器只开 ns=3）
+        /// </summary>
+        private string NodeTemplateOf(string server, Dictionary<(string, string), string> connections)
+        {
+            if (string.IsNullOrEmpty(server) || !connections.TryGetValue(("OpcUaNode", server), out var nodeId))
+            {
+                return NodeTemplate;
+            }
+            var (ns, template) = Transport.OpcNodeName.Split(nodeId);
+            if (ns is int index && index != OpcNamespace)
+            {
+                string warning = $"appsettings 的 Connections:OpcUaNode:{server} 是 ns={index}，模拟器只开 ns={OpcNamespace}，RCS 会订阅不到";
+                if (!Warnings.Contains(warning))
+                {
+                    Warnings.Add(warning);
+                }
+            }
+            return template;
         }
 
         /// <summary>
@@ -497,6 +559,167 @@ namespace Kean.Tools.RgvSimulatorGui.World
                     Errors.Add($"docks：提升机 {dock.Hoist} 的第 {dock.Tier} 层不在地图上");
                 }
             }
+        }
+
+        /// <summary>
+        /// docksFromParams：{ "prefix": "conveyor", "side": "rack" } —— 提升机参数里"前缀N = 输送线号"就是第 N 层的对接口
+        /// （合肥 conveyor1..5）。docks 里手写过的输送线不重复生成。
+        /// </summary>
+        private void DocksFromParams(JsonObject config)
+        {
+            if (config == null)
+            {
+                return;
+            }
+            string prefix = (string)config["prefix"] ?? "conveyor";
+            string side = (string)config["side"] ?? "rack";
+            // 线路里挨着提升机、又不在参数里的输送线在第几层（合肥：出库都下到一层、入库都从一层上，所以是 1）；写 null 关掉
+            _floorTier = config.ContainsKey("floorTier") ? (int?)config["floorTier"] : 1;
+            foreach (var hoist in Devices.Where(d => string.Equals(d.Type, "Elevator", StringComparison.OrdinalIgnoreCase)))
+            {
+                foreach (var (key, value) in hoist.Params)
+                {
+                    if (!key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) || !int.TryParse(key[prefix.Length..], out int tier))
+                    {
+                        continue;
+                    }
+                    if (!int.TryParse(value?.ToString(), out int conveyor) || conveyor <= 0)
+                    {
+                        Warnings.Add($"docksFromParams：提升机 {hoist.Id} 的 {key}「{value}」不是设备号，跳过");
+                        continue;
+                    }
+                    if (Docks.Any(d => d.Conveyor == conveyor))
+                    {
+                        continue;
+                    }
+                    if (!Devices.Any(d => d.Id == conveyor && string.Equals(d.Type, "Conveyor", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        Warnings.Add($"docksFromParams：提升机 {hoist.Id} 的 {key} = {conveyor} 不在设备清单的输送线里，跳过");
+                        continue;
+                    }
+                    if (Map != null && !Map.Tiers.Contains(tier))
+                    {
+                        Warnings.Add($"docksFromParams：提升机 {hoist.Id} 的第 {tier} 层不在地图上，跳过 {conveyor}");
+                        continue;
+                    }
+                    Docks.Add(new Dock(hoist.Id, tier, side, conveyor));
+                }
+                // yzc 重庆：提升机参数 cargoPorts 里 entry=true 的口是底层进出口（{"22010": {"entry": true, "layer": 1, ...}}），按 floor 侧对接
+                if (hoist.Params["cargoPorts"] is JsonObject ports)
+                {
+                    foreach (var (key, value) in ports)
+                    {
+                        if (value is not JsonObject port || port["entry"] is not JsonValue entry || !entry.TryGetValue(out bool isEntry) || !isEntry)
+                        {
+                            continue;
+                        }
+                        if (!int.TryParse(key, out int conveyor) || Docks.Any(d => d.Conveyor == conveyor))
+                        {
+                            continue;
+                        }
+                        int tier = port["layer"] is JsonValue layer && layer.TryGetValue(out int l) ? l : 1;
+                        if (!Devices.Any(d => d.Id == conveyor && string.Equals(d.Type, "Conveyor", StringComparison.OrdinalIgnoreCase)))
+                        {
+                            Warnings.Add($"docksFromParams：提升机 {hoist.Id} 的 cargoPorts 入口 {conveyor} 不在设备清单的输送线里，跳过");
+                            continue;
+                        }
+                        if (Map != null && !Map.Tiers.Contains(tier))
+                        {
+                            Warnings.Add($"docksFromParams：提升机 {hoist.Id} 的第 {tier} 层不在地图上，跳过入口 {conveyor}");
+                            continue;
+                        }
+                        Docks.Add(new Dock(hoist.Id, tier, "floor", conveyor));
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// conveyorRoutes：解析线路；设备要在清单里（输送线或提升机）；提升机前后两台都要是它的对接口（层从对接关系来）。
+        /// 读了库就拿 WCS 的路径逐条自检，走不通的列为提示。
+        /// </summary>
+        private void LoadRoutes(JsonArray node)
+        {
+            if (node == null)
+            {
+                return;
+            }
+            Routes = ConveyorRoutes.Parse(node, Errors);
+            bool IsType(int id, string type) => Devices.Any(d => d.Id == id && string.Equals(d.Type, type, StringComparison.OrdinalIgnoreCase));
+            foreach (int id in Routes.Devices)
+            {
+                if (!IsType(id, "Conveyor") && !IsType(id, "Elevator"))
+                {
+                    Errors.Add($"conveyorRoutes：设备 {id} 不在设备清单的输送线 / 提升机里");
+                }
+            }
+            foreach (int hoist in Routes.Devices.Where(id => IsType(id, "Elevator")))
+            {
+                foreach (var (before, after) in Routes.Neighbors(hoist))
+                {
+                    if (before == 0 || after == 0)
+                    {
+                        Errors.Add($"conveyorRoutes：提升机 {hoist} 不能在线路的头尾（要有进货、出货的输送线）");
+                        continue;
+                    }
+                    foreach (int conveyor in new[] { before, after })
+                    {
+                        if (Docks.Any(d => d.Hoist == hoist && d.Conveyor == conveyor))
+                        {
+                            continue;
+                        }
+                        // yzc 不在提升机参数里的那一头：按 docksFromParams.floorTier（缺省 1 层）对接
+                        if (_floorTier is int floor && IsType(conveyor, "Conveyor"))
+                        {
+                            Docks.Add(new Dock(hoist, floor, "floor", conveyor));
+                            continue;
+                        }
+                        Errors.Add($"conveyorRoutes：{conveyor} 不是提升机 {hoist} 的对接口（提升机参数 conveyorN / docks 里没有），不知道在第几层");
+                    }
+                }
+            }
+            if (Routes.IsEmpty)
+            {
+                return;
+            }
+            if (_rcsRoutes == null)
+            {
+                Warnings.Add("线路自检：没从库读到 WCS 路径（没连库，或 database 段没写 routes），跳过");
+                return;
+            }
+            // yzc 线路自检：WCS 路径两头都是输送线的，在实物线路上要走得通
+            var checkable = _rcsRoutes.Where(r => IsType(r.Start, "Conveyor") && IsType(r.End, "Conveyor")).Distinct().ToList();
+            var broken = checkable.Where(r => !Routes.Connected(r.Start, r.End)).ToList();
+            Warnings.Add($"线路自检：WCS 输送线路径 {checkable.Count} 条，线路表走得通 {checkable.Count - broken.Count} 条" +
+                         (broken.Count > 0 ? $"，走不通 {broken.Count} 条（见下）" : ""));
+            foreach (var (start, end) in broken)
+            {
+                Warnings.Add($"线路自检：{start} → {end} 在 conveyorRoutes 里走不通" +
+                             (Routes.Contains(start) ? "" : $"（{start} 不在任何线路里）"));
+            }
+        }
+
+        /// <summary>database.routes：WCS 路径（两列 start、dst），只读</summary>
+        private void ReadRcsRoutes(RcsDatabase db, string sql)
+        {
+            if (string.IsNullOrWhiteSpace(sql))
+            {
+                return;
+            }
+            try
+            {
+                _rcsRoutes = db.Select(sql)
+                    .Where(r => r.ContainsKey("start") && r.ContainsKey("dst"))
+                    .Select(r => (Start: ToInt(r["start"]), End: ToInt(r["dst"])))
+                    .Where(r => r.Start > 0 && r.End > 0)
+                    .ToList();
+            }
+            catch (Exception ex)
+            {
+                Warnings.Add($"线路自检：读 WCS 路径失败：{RcsDatabase.Explain(ex)}");
+            }
+
+            static int ToInt(object value) => int.TryParse(Convert.ToString(value, CultureInfo.InvariantCulture)?.Trim().TrimEnd('*'), out int id) ? id : 0;
         }
 
         private void LoadStart(JsonObject start)

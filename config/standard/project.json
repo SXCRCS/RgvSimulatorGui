@@ -1,0 +1,83 @@
+// 标准四向车项目：连接配置直接读取 RCS.Presentation.Rest 的 appsettings.json。
+// 车辆、输送线、提升机、扫码器和安全门都从 RCS 库加载。
+{
+  "project": "标准四向车",
+  "rcsAppsettings": "D:/项目代码/标准四向车程序/四向车RCS服务/RCS.Presentation.Rest/appsettings.json",
+  "database": {
+    // 地图按 RCS 的 WCS_CELL 读取；已删除货位不进图。
+    "cells": "select w.cell_code as cell, w.f_z as tier, w.f_x as bay, w.f_y as row, cast(r.cell_id as int) as code, nullif(w.cell_code_wms, '') as device from wcs_cell w join rcs_wcscell r on r.cell_code = w.cell_code where isnull(w.is_delete, 0) = 0 order by w.f_z, w.f_x, w.f_y",
+    // 主设备表（输送线、提升机、扫码器、安全门、巷道）+ 车辆表。
+    "devices": "select cast(device_id as int) as id, 't_device_main' as source, device_type as type, device_driver as driver, cast(null as nvarchar(100)) as name, 0 as disabled, device_params as params from t_device_main union all select cast(deviceno as int), 'wcs_device', case when device_kind = 3 then 'Vehicle' else device_type end, device_driver, device_name, case when isnull(devce_disable, 0) <> 0 then 1 else 0 end, device_params from wcs_device order by 2, 1"
+  },
+  "cells": "cells.csv",
+  "devices": "devices.json",
+  // RCS 的车辆连接池订阅 ns=3;s={server}.{readTag}，写入 ns=3;s={server}.{writeTag}。
+  "opcua": {
+    "namespaceIndex": 3,
+    "nodeTemplate": "{server}.{tag}"
+  },
+  "behaviors": [
+    {
+      "match": { "connection": "SiemensPlcVehical*" },
+      "behavior": "ShicangRgv",
+      "protocol": "shicang-rgv"
+    },
+    {
+      "match": { "type": "Elevator" },
+      "behavior": "Handshake",
+      "spec": "hefei-elevator"
+    },
+    {
+      "match": { "type": "Conveyor" },
+      "behavior": "PlcConveyor",
+      "protocol": "plc-conveyor-10b"
+    },
+    {
+      "match": { "type": "Scanner|SafetyDoor" },
+      "behavior": "Passive"
+    }
+  ],
+  "params": {
+    "ShicangRgv": {
+      "stepMs": 1000,
+      "workMs": 1500,
+      "acceptHoldMs": 300,
+      "bufferHoldMs": 500
+    },
+    "PlcConveyor": {
+      "runMs": 1500
+    },
+    "hefei-elevator": {
+      "layerMs": 1500,
+      "workMs": 2000
+    }
+  },
+  "docks": [],
+  "docksFromParams": {
+    "prefix": "conveyor",
+    "side": "rack",
+    "floorTier": 1
+  },
+  "rules": [ "../rules/standard.json" ],
+  // 18 台都从二层空货位起步；车号与 RCS 的 WCS_DEVICE.DEVICENO 一致。
+  "start": {
+    "1021": "02-01-02",
+    "1022": "02-02-02",
+    "1023": "02-02-17",
+    "1024": "02-02-29",
+    "1025": "02-03-02",
+    "1026": "02-03-17",
+    "1027": "02-03-29",
+    "1028": "02-04-01",
+    "1029": "02-04-02",
+    "1030": "02-04-17",
+    "1031": "02-04-29",
+    "1032": "02-05-01",
+    "1033": "02-05-02",
+    "1034": "02-05-17",
+    "1035": "02-05-29",
+    "1036": "02-06-01",
+    "1037": "02-06-02",
+    "1038": "02-06-03"
+  }
+}

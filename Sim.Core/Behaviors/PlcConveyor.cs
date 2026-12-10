@@ -34,6 +34,9 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
         /// <summary>这节是不是提升机的对接口（docks 里有）</summary>
         public bool IsDock { get; set; }
 
+        /// <summary>线路表（conveyorRoutes）里从本节能不能走向这个目标</summary>
+        public Func<int, bool> HasRoute { get; set; } = _ => false;
+
         // ===== 设备表 =====
 
         public int DeviceId;
@@ -66,8 +69,13 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
         public byte[] LastWrittenBytes;
         public Trace.DeviceTracer Tracer;
 
-        public string ReadNodeId => $"{Server}.{ReadTag}";
-        public string WriteNodeId => $"{Server}.{WriteTag}";
+        /// <summary>节点名模板（{server}、{tag}）；项目设备按 appsettings 的 OpcUaNode / project.json 的 nodeTemplate 给</summary>
+        public string NodeTemplate = Transport.OpcNodeName.Legacy;
+
+        public string ReadNodeId => Transport.OpcNodeName.Of(NodeTemplate, Server, ReadTag);
+
+        /// <summary>写节点名；没有写标签（这节没有下行）为 null，不建写节点</summary>
+        public string WriteNodeId => Transport.OpcNodeName.Of(NodeTemplate, Server, WriteTag);
 
         /// <summary>反馈帧长度跟读标签走（10 / 扫描器 30 / 安全门 11），解析不出来按 10</summary>
         public int FrameLength => BytesOf(ReadTag);
@@ -271,12 +279,13 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
                 Finish("到达目标，货停在本节");
                 return;
             }
-            bool hasNext = Next > 0 && Exists(Next);
+            // yzc 线路表里走得到目标就交给规则（按线路交下一节 / 过提升机），没配线路才看设备表的"下一节"
+            bool hasNext = (Destination > 0 && HasRoute(Destination)) || (Next > 0 && Exists(Next));
             if (!hasNext && !IsDock)
             {
                 if (Destination > 0 && Exists(Destination))
                 {
-                    Wait("下一节配置到不了目标", $"输送线{DeviceId} 没有配下一节（或下一节 {Next} 不在表里），到不了目标 {Destination}，请改「下一节」");
+                    Wait("下一节配置到不了目标", $"输送线{DeviceId} 线路表（conveyorRoutes）里走不到目标 {Destination}，也没有配下一节（或下一节 {Next} 不在表里），请补线路");
                     return;
                 }
                 HasCargo = false;

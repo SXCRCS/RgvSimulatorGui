@@ -267,9 +267,8 @@ namespace Kean.Tools.RgvSimulatorGui.Transport
             return new MasterNodeManager(server, configuration, null, NodeManager);
         }
 
-        /// <summary>缺省的证书目录：%LocalAppData%\RgvSimulatorGui\pki</summary>
-        public static string DefaultPkiRoot => Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RgvSimulatorGui", "pki");
+        /// <summary>缺省的证书目录：项目目录下的 data\pki（不再写 C 盘 AppData）</summary>
+        public static string DefaultPkiRoot => AppPaths.PkiRoot;
 
         /// <summary>
         /// 起服务器：证书没有就建，证书里的应用 URI 不对就删掉自己那套重建；命名空间没落到 3 就重启一次再试。

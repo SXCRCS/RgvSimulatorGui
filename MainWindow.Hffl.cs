@@ -143,7 +143,7 @@ namespace Kean.Tools.RgvSimulatorGui
             {
                 return;
             }
-            int port = Math.Clamp(ParseInt(HfflPortBox.Text, 49321), 1, 65535);
+            int port = Math.Clamp(ParseInt(HfflPortBox.Text, 55101), 1, 65535);
             HfflStartBtn.IsEnabled = false;
             if (await StartOpcGroupAsync(project, ProjectLabel(project, true), port, cars, null) != null)
             {
@@ -428,7 +428,7 @@ namespace Kean.Tools.RgvSimulatorGui
         /// <summary>按当前参数生成 appsettings 的 Connections:OpcUa 条目，复制到剪贴板</summary>
         private void OnHfflCopySettingsClick(object sender, RoutedEventArgs e)
         {
-            int port = Math.Clamp(ParseInt(HfflPortBox.Text, 49321), 1, 65535);
+            int port = Math.Clamp(ParseInt(HfflPortBox.Text, 55101), 1, 65535);
             int count = Math.Clamp(ParseInt(HfflCountBox.Text, 13), 1, 50);
             int firstIndex = Math.Clamp(ParseInt(HfflServerIndexBox.Text, 1), 0, 99999);
             string prefix = HfflServerPrefixBox.Text ?? "";

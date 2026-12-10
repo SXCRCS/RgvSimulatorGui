@@ -24,6 +24,12 @@
 	</ItemGroup>
 
 	<ItemGroup>
+	  <!-- RFID 读写器协议（0x5A）：直接链接 RCS 的源码，模拟器“连真机读卡”跑的就是 RCS 里的同一套客户端 -->
+	  <Compile Include="..\..\..\..\SXC_CQ\RCS.Infrastructure.Network\RfidFrame.cs" Link="Rfid\Rcs\RfidFrame.cs" />
+	  <Compile Include="..\..\..\..\SXC_CQ\RCS.Infrastructure.Network\RfidReaderClient.cs" Link="Rfid\Rcs\RfidReaderClient.cs" />
+	</ItemGroup>
+
+	<ItemGroup>
 	  <!-- 界面、双向对拍测试工程、回放工具（进程内跑 Core 时）要用 internal 的类型 -->
 	  <InternalsVisibleTo Include="RgvSimulatorGui" />
 	  <InternalsVisibleTo Include="SimFieldTests.CQ" />

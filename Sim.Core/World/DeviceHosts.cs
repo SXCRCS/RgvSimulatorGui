@@ -310,12 +310,14 @@ namespace Kean.Tools.RgvSimulatorGui.World
         private readonly ConcurrentQueue<byte[]> _pending = new();
         private IOpcFramePort _server;
 
-        public OpcDeviceHost(int device, ProtocolTable table, TBehavior behavior, string server, string readTag, string writeTag, SimClock clock, Action<string> log, string project = null)
+        public OpcDeviceHost(int device, ProtocolTable table, TBehavior behavior, string server, string readTag, string writeTag, SimClock clock, Action<string> log, string project = null,
+            string nodeTemplate = null)
             : base(device, table, behavior, clock, log, project)
         {
             Server = server;
             ReadTag = readTag;
             WriteTag = writeTag;
+            NodeTemplate = nodeTemplate ?? OpcNodeName.Legacy;
             // 反馈帧长度跟读标签里的字节数走（DB553.0,b,84 → 84），不足字段表的长度按字段表
             FrameLength = Math.Max(table.Feedback.FrameBytes, BytesOf(readTag));
             _tracer = DeviceTracer.Create(device, table, project);
@@ -338,8 +340,11 @@ namespace Kean.Tools.RgvSimulatorGui.World
         public string Server { get; }
         public string ReadTag { get; }
         public string WriteTag { get; }
-        public string ReadNodeId => $"{Server}.{ReadTag}";
-        public string WriteNodeId => $"{Server}.{WriteTag}";
+        public string NodeTemplate { get; }
+        public string ReadNodeId => OpcNodeName.Of(NodeTemplate, Server, ReadTag);
+
+        /// <summary>写节点名；没有写标签为 null（不建写节点）</summary>
+        public string WriteNodeId => OpcNodeName.Of(NodeTemplate, Server, WriteTag);
         public int FrameLength { get; }
 
         /// <summary>登记到 OPC 服务器上的节点（启动服务器前交给它）</summary>

@@ -96,6 +96,12 @@
             <SolidColorBrush x:Key="NavMuted" Color="#61719A"/>
             <SolidColorBrush x:Key="NavGroup" Color="#4B5B7C"/>
             <SolidColorBrush x:Key="NavCyan" Color="#22D3EE"/>
+            <!-- 导航选中态（亮条 + 渐变底）：跟配色方案走，后台按主色调亮后重设（MainWindow.ApplyAppearance） -->
+            <SolidColorBrush x:Key="NavAccentBrush" Color="#22D3EE"/>
+            <LinearGradientBrush x:Key="NavSelectedBrush" StartPoint="0,0" EndPoint="1,0">
+                <GradientStop Color="#2E22D3EE" Offset="0"/>
+                <GradientStop Color="#0022D3EE" Offset="1"/>
+            </LinearGradientBrush>
 
             <!-- 导航项：选中时青色渐变底 + 左侧青色亮条 -->
             <Style x:Key="NavItem" TargetType="RadioButton">
@@ -109,7 +115,7 @@
                             <Border x:Name="Bd" Background="Transparent" CornerRadius="8" Padding="12,8" Margin="0,1">
                                 <Grid>
                                     <Border x:Name="Pill" Width="2" HorizontalAlignment="Left" Margin="-12,-8,0,-8" Visibility="Collapsed"
-                                            Background="{StaticResource NavCyan}"/>
+                                            Background="{DynamicResource NavAccentBrush}"/>
                                     <ContentPresenter VerticalAlignment="Center"/>
                                 </Grid>
                             </Border>
@@ -118,14 +124,7 @@
                                     <Setter TargetName="Bd" Property="Background" Value="#0EFFFFFF"/>
                                 </Trigger>
                                 <Trigger Property="IsChecked" Value="True">
-                                    <Setter TargetName="Bd" Property="Background">
-                                        <Setter.Value>
-                                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
-                                                <GradientStop Color="#2E22D3EE" Offset="0"/>
-                                                <GradientStop Color="#0022D3EE" Offset="1"/>
-                                            </LinearGradientBrush>
-                                        </Setter.Value>
-                                    </Setter>
+                                    <Setter TargetName="Bd" Property="Background" Value="{DynamicResource NavSelectedBrush}"/>
                                     <Setter TargetName="Pill" Property="Visibility" Value="Visible"/>
                                 </Trigger>
                             </ControlTemplate.Triggers>
@@ -575,7 +574,11 @@
                 <Setter Property="RowStyle" Value="{StaticResource GridRow}"/>
                 <Setter Property="HorizontalScrollBarVisibility" Value="Auto"/>
                 <Setter Property="VerticalScrollBarVisibility" Value="Auto"/>
-                <Setter Property="EnableRowVirtualization" Value="False"/>
+                <!-- 行虚拟化：只建出看得到的行（输送线有近百行，全建出来切页和刷新都慢） -->
+                <Setter Property="EnableRowVirtualization" Value="True"/>
+                <Setter Property="VirtualizingPanel.IsVirtualizing" Value="True"/>
+                <Setter Property="VirtualizingPanel.VirtualizationMode" Value="Standard"/>
+                <Setter Property="ScrollViewer.CanContentScroll" Value="True"/>
             </Style>
 
             <!-- 状态小胶囊（连接数、输送线状态等） -->

@@ -11,7 +11,8 @@ namespace Kean.Tools.RgvSimulatorGui
     /// 四向车 / 提升机 / 输送线模拟器的可视化外壳（WPF）。
     /// 协议、行为、传输、追踪在 Sim.Core（子目录 Sim.Core），本工程只做界面（提升机、输送线阶段 4 再迁进 Core）。
     /// 命令行：--no-trace 关追踪；--scenario 文件 按用例 sim 段建设备；--control 端口 本机控制口（故障注入）；
-    /// --project 文件 项目配置，可给多个同时跑（缺省重庆 + 合肥；有 --scenario 时缺省只加载重庆）；--offline 只用快照、不连 RCS 库（回放一律走离线）。
+    /// --project 文件 项目配置，可给多个同时跑（不给时先不加载、进界面再选；有 --scenario 时缺省只加载重庆，有 --control 时缺省重庆 + 合肥）；
+    /// --offline 只用快照、不连 RCS 库（回放一律走离线）。
     /// </summary>
     public partial class App : Application
     {
@@ -41,13 +42,18 @@ namespace Kean.Tools.RgvSimulatorGui
             // yzc 项目配置（货位地图、设备清单）加载时校验：编码重复、非共用码重复、初始位置不在图上、提升机车位缺层，有错就拒绝启动
             // yzc 地图、设备清单启动时从 RCS 库只读取一次（--offline 只用快照），库连不上用快照
             bool offline = args.Any(a => string.Equals(a, "--offline", StringComparison.OrdinalIgnoreCase));
-            // yzc 多个 --project 同时跑；没给时缺省重庆 + 合肥，--scenario（回放）只加载重庆（和阶段 5 以前一样）
-            var paths = Options(args, "--project");
+            // yzc 多个 --project 同时跑；--project 可以给 project.json 路径，也可以只写项目名（config 下的目录名，如 hefei）
+            // 都没给时：--scenario（回放）只加载重庆；--control（自动化）照旧缺省重庆 + 合肥；直接启动先不加载，进界面再选
+            var paths = Options(args, "--project")
+                .Select(p => p.EndsWith(".json", StringComparison.OrdinalIgnoreCase) ? p : World.ProjectSet.DefaultPath(p))
+                .ToList();
             if (paths.Count == 0 && Option(args, "--scenario") != null)
             {
                 paths.Add(World.ProjectSet.DefaultPath("chongqing"));
             }
-            var projects = World.ProjectSet.Load(paths, offline);
+            var projects = paths.Count > 0 || Option(args, "--control") != null
+                ? World.ProjectSet.Load(paths, offline)
+                : World.ProjectSet.Empty();
             if (!projects.Ok)
             {
                 MessageBox.Show($"项目配置校验不通过（含跨项目冲突），模拟器不启动：{Environment.NewLine}"

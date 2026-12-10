@@ -139,6 +139,8 @@ namespace Kean.Tools.RgvSimulatorGui
 
         public bool ProbeFail { get => Car.ProbeFail; set => Option(() => Car.ProbeFail, v => Car.ProbeFail = v, value, nameof(ProbeFail), "下次探货失败"); }
 
+        public bool RecoverScanFail { get => Car.RecoverScanFailNext; set => Option(() => Car.RecoverScanFailNext, v => Car.RecoverScanFailNext = v, value, nameof(RecoverScanFail), "下次回退扫码失败"); }
+
         public bool HeartbeatPaused
         {
             get => Host.HeartbeatPaused;
@@ -216,6 +218,7 @@ namespace Kean.Tools.RgvSimulatorGui
             Notify(nameof(EmptyLift), EmptyLift);
             Notify(nameof(StrictStart), StrictStart);
             Notify(nameof(ProbeFail), ProbeFail);
+            Notify(nameof(RecoverScanFail), RecoverScanFail);
             Notify(nameof(HeartbeatPaused), HeartbeatPaused);
             Notify(nameof(SplitSend), SplitSend);
             Notify(nameof(Offline), Offline);

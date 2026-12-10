@@ -38,6 +38,9 @@ namespace Kean.Tools.RgvSimulatorGui.Interactions
 
         public IReadOnlyList<Dock> Docks { get; }
 
+        /// <summary>输送线实物线路（project.json 的 conveyorRoutes）；没配是空的</summary>
+        public ConveyorRoutes Routes { get; init; } = ConveyorRoutes.Empty;
+
         public RuleEngine Engine { get; }
 
         public Action<string> Log { get; }
@@ -100,6 +103,13 @@ namespace Kean.Tools.RgvSimulatorGui.Interactions
             }
             return handle.Read(b => b.Get("next")) is int next && next > 0 ? Ref(next) : null;
         }
+
+        /// <summary>
+        /// toward(device, destination)：按线路表从 device 去 destination 的下一台（输送线或提升机）；
+        /// 没配线路、走不到、或下一台没在跑返回 null
+        /// </summary>
+        public DeviceRef Toward(object device, object destination) =>
+            IdOf(device) is int from && IdOf(destination) is int to && Routes.NextToward(from, to) is int next ? Ref(next) : null;
 
         /// <summary>layerOf(device)：设备所在层。在跑的设备先问它自己（车、提升机），再查 docks、地图</summary>
         public object LayerOf(object device)

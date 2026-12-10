@@ -26,6 +26,24 @@ namespace Kean.Tools.RgvSimulatorGui.World
 
         public static string DefaultPath(string name) => Path.Combine(AppContext.BaseDirectory, "config", name, "project.json");
 
+        /// <summary>一个项目都不加载（直接启动时先空着，进界面再选）</summary>
+        public static ProjectSet Empty() => new();
+
+        /// <summary>界面里能选的项目：config 下带 project.json 的子目录，按目录名排</summary>
+        public static IReadOnlyList<(string Name, string Path)> Available()
+        {
+            string root = Path.Combine(AppContext.BaseDirectory, "config");
+            if (!Directory.Exists(root))
+            {
+                return Array.Empty<(string, string)>();
+            }
+            return Directory.GetDirectories(root)
+                .Select(dir => (Name: Path.GetFileName(dir), Path: Path.Combine(dir, "project.json")))
+                .Where(x => File.Exists(x.Path))
+                .OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
+
         /// <param name="paths">project.json 路径；空 = 缺省的重庆 + 合肥</param>
         public static ProjectSet Load(IReadOnlyList<string> paths, bool offline)
         {
@@ -50,7 +68,7 @@ namespace Kean.Tools.RgvSimulatorGui.World
         public SimProject ProjectFor(string behavior) =>
             Projects.FirstOrDefault(p => p.Devices.Any(d => string.Equals(d.Behavior, behavior, StringComparison.OrdinalIgnoreCase)));
 
-        /// <summary>监听端点 → 端口（Modbus "127.0.0.1:504"、OPC "opc.tcp://127.0.0.1:49320"）；解析不了返回 0</summary>
+        /// <summary>监听端点 → 端口（Modbus "127.0.0.1:504"、OPC "opc.tcp://127.0.0.1:55100"）；解析不了返回 0</summary>
         public static int PortOf(string endpoint)
         {
             if (string.IsNullOrWhiteSpace(endpoint))
@@ -69,14 +87,14 @@ namespace Kean.Tools.RgvSimulatorGui.World
         /// <summary>一台设备在 OPC 服务器上要的节点（读、写）；Modbus 设备没有</summary>
         public static IEnumerable<string> NodesOf(ProjectDevice device)
         {
-            string read = (string)device.Params["readTag"], write = (string)device.Params["writeTag"];
-            if (!string.IsNullOrWhiteSpace(read))
+            string read = device.ReadNode, write = device.WriteNode;
+            if (read != null)
             {
-                yield return $"{device.Server}.{read}";
+                yield return read;
             }
-            if (!string.IsNullOrWhiteSpace(write) && write != read)
+            if (write != null && write != read)
             {
-                yield return $"{device.Server}.{write}";
+                yield return write;
             }
         }
 

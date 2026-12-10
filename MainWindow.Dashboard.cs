@@ -252,6 +252,7 @@ namespace Kean.Tools.RgvSimulatorGui
                 : _galaxisCars.Any(c => c.HasFault || c.RcsLost) ? "bad"
                 : _galaxisCars.Any(c => c.StateKind == "run") ? "run"
                 : _galaxisCars.All(c => c.IsConnected) ? "ok" : "warn");
+            NavLed.Set(RfidNavLed, RfidLedState());
             NavLed.Set(HoistNavLed, _hoists.Count == 0 ? "off"
                 : _hoists.Any(h => h.WarnType != 0) ? "bad"
                 : _hoists.Any(h => h.IsConnected) ? "ok" : "warn");

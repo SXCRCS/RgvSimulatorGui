@@ -75,7 +75,8 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
 
     /// <summary>
     /// 世仓 RGV（层列排定位，字段表 shicang-rgv：DB552 命令 110 字节、DB553 反馈 84 字节），规则见设计文档第 5 节 ShicangRgv 表。
-    /// 收到命令 → 状态 1（接收，至少保持 <see cref="AcceptHoldMs"/>）→ 3（执行中）→ 4（完成）；中止 → 6。
+    /// 收到命令 → 状态 1（接收，至少保持 <see cref="AcceptHoldMs"/>）→ 3（执行中）→ 4（完成）；中止 → 6；
+    /// RCS 收到完成后再写 20 字节应答帧（header=2，命令号/类型为 0），这里清回 0（空闲）。
     /// 执行中再收到命令放进缓存（缓存号 / 缓存状态 2），当前这条完成后"4 + 缓存 2"保持 <see cref="BufferHoldMs"/> 再接着执行（RCS 的"直行 + 直行"靠它）。
     /// </summary>
     /// <remarks>
@@ -230,20 +231,22 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
         public void OnWrite(Fields fields)
         {
             Writes++;
+            var cmd = HfflCommand.Parse(fields);
+            // RCS 的应答/清命令区是 20 字节旧协议帧：byte0=header（2 应答、0 清、4 复位），
+            // CommandID/CommandType 都为 0。它比 DB552 的 110 字节短，必须先按应答处理，不能当“帧太短”丢掉。
+            if (cmd.Id == 0 && cmd.Type == 0)
+            {
+                LastWrite = "RCS 应答";
+                AcknowledgeCommand();
+                return;
+            }
             if (!fields.ContainsKey("ToTier"))
             {
                 LastWrite = "帧太短";
                 _log($"[OPC车{DeviceId}] 命令帧不到 24 字节（应为 110），忽略");
                 return;
             }
-            var cmd = HfflCommand.Parse(fields);
             LastWrite = cmd.Summary;
-            // yzc 清区：命令号和类型都为 0 视为清命令区，忽略
-            if (cmd.Id == 0 && cmd.Type == 0)
-            {
-                _log($"[OPC车{DeviceId}] 收到全 0 命令（命令序列号 0、类型 0），视为清命令区，不执行");
-                return;
-            }
             // yzc 重复写入：和当前/缓存命令同号一律忽略（世仓车只认新序列号）
             if (cmd.Id == CommandId || cmd.Id == _buffered?.Id)
             {
@@ -388,6 +391,37 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
                 _buffered = null;
             }
             _log($"OPC车{DeviceId} 已中止命令 #{CommandId}，停在 {Position}（状态 6 执行失败）");
+        }
+
+        /// <summary>
+        /// RCS 应答/清命令区：完成态或失败态清回空闲；执行中收到则忽略，避免把正在跑的命令清掉。
+        /// 有缓存命令时保留缓存，让 Holding 阶段接着执行。
+        /// </summary>
+        private void AcknowledgeCommand()
+        {
+            if (_phase is Phase.Accepting or Phase.Turning or Phase.Moving or Phase.Working)
+            {
+                _log($"[OPC车{DeviceId}] 收到 RCS 应答，但命令 #{CommandId} 正在执行，忽略");
+                return;
+            }
+
+            bool holding = _phase == Phase.Holding;
+            CommandId = 0;
+            CommandType = 0;
+            CommandState = 0;
+            TaskId = 0;
+            TaskFlag = 0;
+            _current = null;
+            if (!holding)
+            {
+                BufCommandId = 0;
+                BufCommandState = 0;
+                _buffered = null;
+                _phase = Phase.Idle;
+                _phaseMs = 0;
+            }
+            _log($"[OPC车{DeviceId}] 收到 RCS 应答/清命令区，回空闲" +
+                 (holding && _buffered != null ? $"，缓存命令 #{_buffered.Id} 继续" : ""));
         }
 
         // ===== 周期推进 =====

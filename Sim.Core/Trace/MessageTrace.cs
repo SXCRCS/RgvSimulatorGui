@@ -24,8 +24,7 @@ namespace Kean.Tools.RgvSimulatorGui.Trace
         /// <summary>是否记录（命令行 --no-trace 关掉）</summary>
         public static bool Enabled { get; set; } = true;
 
-        public static string Folder { get; set; } = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RgvSimulatorGui", "trace");
+        public static string Folder { get; set; } = AppPaths.TraceFolder;
 
         /// <summary>
         /// 追踪文件名（不含扩展名）：{项目}-{协议}-{设备号}，没有项目时 {协议}-{设备号}。

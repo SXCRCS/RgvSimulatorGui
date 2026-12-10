@@ -237,13 +237,14 @@ namespace Kean.Tools.RgvSimulatorGui
             }
         }
 
-        /// <summary>速度、动作耗时、心跳周期、失联超时：改了回车或离开输入框就对在跑的车生效</summary>
+        /// <summary>速度、动作耗时、心跳周期、失联超时、自恢复容差：改了回车或离开输入框就对在跑的车生效</summary>
         private void ApplyGalaxisDurations()
         {
             int speed = Math.Clamp(ParseInt(GalaxisSpeedBox.Text, 1000), 50, 10000);
             int action = Math.Clamp(ParseInt(GalaxisActionBox.Text, 1500), 0, 60000);
             int beat = Math.Clamp(ParseInt(GalaxisBeatBox.Text, 500), 100, 10000);
             int lost = Math.Clamp(ParseInt(GalaxisLostBox.Text, 3000), 500, 600000);
+            int tolerance = Math.Clamp(ParseInt(GalaxisToleranceBox.Text, 100), 0, 60000);
             foreach (var host in _galaxisHosts)
             {
                 host.HeartbeatMs = beat;
@@ -252,6 +253,7 @@ namespace Kean.Tools.RgvSimulatorGui
                 {
                     c.SpeedMmPerSec = speed;
                     c.ActionMs = action;
+                    c.RecoverToleranceMm = tolerance;
                     // 接收成功（结果 1）至少保持两个心跳
                     c.AcceptHoldMs = Math.Max(2 * beat, 600);
                 });

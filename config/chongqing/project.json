@@ -1,7 +1,7 @@
 // 重庆项目配置（设计文档第 6 节）。启动时按 database 段从 RCS 在用的瀚高库只读取地图和设备清单，
 // 读成功写快照 cells.csv / devices.json（+ snapshot.json 记时间）；库连不上或 --offline 时用快照。
 {
-  "project": "chongqing",
+  "project": "CQ",
   // 读 Connections 段（server 名 → 监听地址）和 Database:Default（库连接，账号密码只在运行时读，不抄过来）。
   // 相对本文件；在输出目录里找不到时沿上级目录找 SXC_CQ/RCS.Presentation.Rest/appsettings.json
   "rcsAppsettings": "../../../../SXC_CQ/RCS.Presentation.Rest/appsettings.json",
@@ -16,7 +16,9 @@
   // 快照（也是 --offline / 回放用的数据）
   "cells": "cells.csv",
   "devices": "devices.json",
-  "opcua": { "namespaceIndex": 3, "nodeTemplate": "{server}.{tag}" },             // 迁就 RCS 写死的 ns=3
+  // OPC 节点名：appsettings 的 Connections:OpcUaNode:{server} 配了就按它（如 ns=3;s="{tag}" → 节点 "PLC_WCS_22001"），
+  // 没配的 server 用这里的 nodeTemplate（同 RCS 的缺省 ns=3;s="{tag}"）
+  "opcua": { "namespaceIndex": 3, "nodeTemplate": "\"{tag}\"" },
   "behaviors": [
     { "match": { "connection": "ModbusVehicalConnection" }, "behavior": "ZhishiRgv",   "protocol": "zhishi-rgv-1.1" },
     { "match": { "connection": "SiemensPlcVehical*" },      "behavior": "ShicangRgv",  "protocol": "shicang-rgv" },
@@ -28,19 +30,12 @@
     "ZhishiRgv":  { "stepMs": 200,  "workMs": 300,  "busyHoldMs": 600 },
     "ShicangRgv": { "stepMs": 1000, "workMs": 1500, "acceptHoldMs": 300, "bufferHoldMs": 500 }
   },
-  // 轿厢实体码值，待用户确认；为 null 时沿用库里各层车位的码值（13001：1/2/3，13002：4/5/6）
-  "sharedCodes": { "13001": null, "13002": null },
-  // 输送线 ⇄ 提升机对接，库里没有，手写
-  "docks": [
-    { "hoist": 13001, "tier": 1, "side": "rack",  "conveyor": 12011 },
-    { "hoist": 13001, "tier": 2, "side": "rack",  "conveyor": 12012 },
-    { "hoist": 13001, "tier": 3, "side": "rack",  "conveyor": 12013 },
-    { "hoist": 13001, "tier": 1, "side": "floor", "conveyor": 12010 },
-    { "hoist": 13002, "tier": 1, "side": "rack",  "conveyor": 12021 },
-    { "hoist": 13002, "tier": 2, "side": "rack",  "conveyor": 12022 },
-    { "hoist": 13002, "tier": 3, "side": "rack",  "conveyor": 12023 },
-    { "hoist": 13002, "tier": 1, "side": "floor", "conveyor": 12019 }
-  ],
+  // 轿厢实体码值（2026-11-14 用户确认）；三层车位都报这个码，与现场一致。为 null 时沿用库里各层车位的码值
+  "sharedCodes": { "23001": 10000, "23002": 9999 },
+  // 输送线 ⇄ 提升机对接：从库里提升机参数生成（设备号以库为准，不手写）。
+  // conveyor1..3 = 各层货架侧对接口；cargoPorts 里 entry=true 的是底层进出口（23001 → 22010，23002 → 22020）
+  "docks": [],
+  "docksFromParams": { "prefix": "conveyor", "side": "rack", "floorTier": null },
   // 交互规则：按顺序加载，后加载的同名规则覆盖前面的（本项目要追加 / 覆盖时再加 "rules.json"）
   "rules": ["../rules/standard.json"],
   // 车的初始位置（货位编码或码值），可选；界面"初始码值"框的默认值

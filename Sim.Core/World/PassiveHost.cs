@@ -22,15 +22,18 @@ namespace Kean.Tools.RgvSimulatorGui.World
         private IOpcFramePort _port;
 
         /// <param name="members">共用这个读节点的设备：设备号 + 写标签（没有写标签为 null）</param>
-        public PassiveHost(string project, string server, string readTag, IReadOnlyList<(int Id, string WriteTag)> members, Action<string> log)
+        /// <param name="nodeTemplate">节点名模板（{server}、{tag}）；null = 老 RCS 的 {server}.{tag}</param>
+        public PassiveHost(string project, string server, string readTag, IReadOnlyList<(int Id, string WriteTag)> members, Action<string> log,
+            string nodeTemplate = null)
         {
             Project = project;
             Server = server;
             ReadTag = readTag;
             Members = members;
+            NodeTemplate = nodeTemplate ?? OpcNodeName.Legacy;
             _log = log ?? (_ => { });
             int length = OpcDeviceHost<Passive>.BytesOf(readTag);
-            Behavior = new Passive($"{server}.{readTag}", members.Select(m => m.Id).ToList(), length);
+            Behavior = new Passive(OpcNodeName.Of(NodeTemplate, server, readTag), members.Select(m => m.Id).ToList(), length);
             Table = Passive.TableOf(length);
             _readArea = Area(readTag);
             _tracer = DeviceTracer.Create(Device, Table, project);
@@ -55,7 +58,7 @@ namespace Kean.Tools.RgvSimulatorGui.World
                 var target = member;
                 endpoints.Add(new OpcFrameEndpoint
                 {
-                    WriteNodeId = $"{server}.{member.WriteTag}",
+                    WriteNodeId = OpcNodeName.Of(NodeTemplate, server, member.WriteTag),
                     WriteDescription = $"被动设备 {member.Id} WCS→PLC",
                     WriteLength = OpcDeviceHost<Passive>.BytesOf(member.WriteTag),
                     Written = bytes => OnWritten(target.Id, target.WriteTag, bytes)
@@ -66,6 +69,7 @@ namespace Kean.Tools.RgvSimulatorGui.World
 
         public string Project { get; }
         public string Server { get; }
+        public string NodeTemplate { get; }
         public string ReadTag { get; }
         public string Name => Behavior.Name;
         public IReadOnlyList<(int Id, string WriteTag)> Members { get; }
@@ -149,7 +153,7 @@ namespace Kean.Tools.RgvSimulatorGui.World
         {
             MessageTrace.Write(TraceFile, device, "cmd", w =>
             {
-                w.WriteString("node", $"{Server}.{writeTag}");
+                w.WriteString("node", OpcNodeName.Of(NodeTemplate, Server, writeTag));
                 w.WritePropertyName("bytes");
                 MessageTrace.WriteValue(w, bytes);
             });

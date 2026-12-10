@@ -1,0 +1,13 @@
+[
+  {
+    "id": 1,
+    "source": "wcs_device",
+    "type": "Shuttle",
+    "driver": "",
+    "disabled": false,
+    "params": {
+      "connection": "TcpConnection",
+      "server": "Galaxis"
+    }
+  }
+]

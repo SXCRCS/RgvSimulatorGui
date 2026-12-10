@@ -30,9 +30,21 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
     /// 表达式同交互规则（第 7.2 节）：cmd.字段 是命令，裸名字是反馈字段 / 变量 / 参数，device.参数名 是设备清单的 params；
     /// 函数：keyIndex('前缀', 值)（设备参数里“前缀N = 值”的 N）、abs、add、sub、mul、min、max。
     /// 命令规则：anytime = 执行中也受理；abort = 先打断正在执行的；没有 anytime 时执行中收到命令忽略。
+    /// <para>interaction（可选，kind = hoist 时用）：让设备参与交互层——输送线叫层（call）、接货 / 送货（transfer），
+    /// 用于 PLC 自己联动的过提升机（WCS 只给输送线下指令，不给提升机下）。写明各标准状态对应的反馈字段：</para>
+    /// <code>
+    /// "interaction": { "layer": "layer", "also": ["positionlayer"], "atLayer": "atLayer", "hasCargo": "hasCargo",
+    ///                  "state": "state", "idle": 0, "busy": 1, "faultFrom": 30, "layerMs": "layerMs", "dockMs": "workMs" }
+    /// </code>
     /// </summary>
     internal sealed class HandshakeSpec
     {
+        /// <summary>interaction 段：交互层标准状态 ↔ 反馈字段；layerMs / dockMs 是参数名或毫秒数</summary>
+        internal sealed record Interaction(string Layer, IReadOnlyList<string> Also, string AtLayer, string HasCargo, string State,
+            long Idle, long Busy, long FaultFrom, object LayerMs, object DockMs);
+
+        public Interaction Interact { get; private set; }
+
         private static readonly JsonDocumentOptions JsonOptions = new() { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true };
 
         /// <summary>步骤表达式里能用的函数</summary>
@@ -147,6 +159,10 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
                 spec.Init[name] = ParseExpr(value, $"init.{name}", errors);
                 variables.Add(name);
             }
+            if (root["interaction"] is JsonObject interaction)
+            {
+                spec.Interact = ParseInteraction(interaction, spec, variables, errors);
+            }
             spec.Editable = (root["editable"] as JsonArray)?.Select(n => (string)n).ToList();
             foreach (var name in spec.Editable ?? new List<string>())
             {
@@ -202,6 +218,41 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
                 }
             }
             return spec;
+        }
+
+        private static Interaction ParseInteraction(JsonObject node, HandshakeSpec spec, HashSet<string> variables, List<string> errors)
+        {
+            if (spec.Kind != DeviceKind.Hoist)
+            {
+                errors.Add("interaction 目前只给 kind = hoist 用");
+            }
+            string Field(string key, string fallback)
+            {
+                string name = (string)node[key] ?? fallback;
+                if (!variables.Contains(name))
+                {
+                    errors.Add($"interaction.{key}「{name}」不是反馈字段，也没在 init 里声明");
+                }
+                return name;
+            }
+            object Ms(string key, object fallback)
+            {
+                var value = node[key] is JsonNode n ? Value(n) : fallback;
+                if (value is string name && !spec.Params.ContainsKey(name))
+                {
+                    errors.Add($"interaction.{key}「{name}」不是 params 里的参数");
+                }
+                return value;
+            }
+            var also = (node["also"] as JsonArray)?.Select(n => (string)n).ToList() ?? new List<string>();
+            foreach (var name in also.Where(n => !variables.Contains(n ?? "")))
+            {
+                errors.Add($"interaction.also 里的「{name}」不是反馈字段，也没在 init 里声明");
+            }
+            return new Interaction(
+                Field("layer", "layer"), also, Field("atLayer", "atLayer"), Field("hasCargo", "hasCargo"), Field("state", "state"),
+                (long?)node["idle"] ?? 0, (long?)node["busy"] ?? 1, (long?)node["faultFrom"] ?? 30,
+                Ms("layerMs", 1500L), Ms("dockMs", 0L));
         }
 
         private static Step ParseStep(JsonObject node, string where, HashSet<string> variables, List<string> errors)
@@ -315,7 +366,7 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
     /// <summary>
     /// 通用握手型设备（行为类名 Handshake）：按 <see cref="HandshakeSpec"/> 运行。状态全在变量表里，反馈字段同名的变量编进反馈帧。
     /// </summary>
-    internal sealed class Handshake : IDeviceBehavior, IFieldEditable, IExprContext
+    internal sealed class Handshake : IDeviceBehavior, IFieldEditable, IExprContext, ICargoHolder, IOperationStatus
     {
         private readonly Dictionary<string, object> _vars = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, object> _params;
@@ -397,7 +448,11 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
             Advance(0);
         }
 
-        public void Tick(TimeSpan elapsed) => Advance(elapsed.TotalMilliseconds);
+        public void Tick(TimeSpan elapsed)
+        {
+            Advance(elapsed.TotalMilliseconds);
+            AdvanceCall(elapsed.TotalMilliseconds);
+        }
 
         public void Fill(Fields feedback)
         {
@@ -417,15 +472,183 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
             return fields;
         }
 
-        public object Get(string name) => _vars.TryGetValue(name, out var value) ? value : null;
+        public object Get(string name)
+        {
+            var it = Spec.Interact;
+            if (it != null)
+            {
+                switch (name)
+                {
+                    case "ready": return _running == null && !_held && !_calling && Num(it.State) == it.Idle;
+                    case "busy": return _calling;
+                    case "hasCargo": return Num(it.HasCargo) != 0;
+                    case "hasCar": return _hasCar;
+                    case "cargo": return PeekCargo();
+                    case "fault": return Num(it.State) >= it.FaultFrom;
+                    case "layer": return (long)Num(it.Layer);
+                }
+            }
+            return _vars.TryGetValue(name, out var value) ? value : null;
+        }
 
         public void Invoke(string operation, params object[] args)
         {
-            // 交互层的操作：set(字段, 值)
-            if (operation == "set" && args.Length == 2 && args[0] is string name)
+            switch (operation)
             {
-                _vars[name] = Norm(args[1]);
+                // 交互层的操作：set(字段, 值)
+                case "set" when args.Length == 2 && args[0] is string name:
+                    if (Spec.Interact != null && name == "hasCar")
+                    {
+                        _hasCar = Expr.Truthy(args[1]);
+                    }
+                    else
+                    {
+                        _vars[Spec.Interact != null && name == "hasCargo" ? Spec.Interact.HasCargo : name] = Norm(args[1]);
+                    }
+                    break;
+                case "setHasCar" when args.Length == 1:
+                    _hasCar = Expr.Truthy(args[0]);
+                    break;
+                case "call":
+                    Call(args.Length > 0 ? Expr.ToNumber(args[0]) : null);
+                    break;
+                case "release":
+                    ReleaseHold();
+                    break;
             }
+        }
+
+        // ===== 交互层：输送线叫层、接货 / 送货（spec 有 interaction 段时）=====
+
+        private bool _held;                      // 被输送线占用（叫层到送完货）：上报 busy，不接 WCS 命令
+        private bool _calling;                   // 在升降
+        private long _callTarget;
+        private double _callMs;
+        private double _dockLeftMs;              // 到层后的对接时间
+        private bool _hasCar;
+        private Cargo _cargo;
+
+        private double Num(string field) => Expr.ToNumber(_vars.TryGetValue(field, out var v) ? v : null) ?? 0;
+
+        private double Ms(object value) => World.SimClock.Scale((int)(Expr.ToNumber(value is string name ? Root(name) : value) ?? 0));
+
+        private void Call(double? layer)
+        {
+            var it = Spec.Interact ?? throw new ArgumentException($"设备{DeviceId} 的行为配置「{Spec.Name}」没有 interaction 段，不能被输送线叫层");
+            if (layer is not double target || target < 1)
+            {
+                throw new ArgumentException($"提升机{DeviceId} 叫层：层号「{layer}」不对");
+            }
+            if (!_held)
+            {
+                _held = true;
+                _vars[it.State] = it.Busy;       // yzc 占用期间上报运行：WCS 看到忙就不会派车 / 下命令
+                _log($"[设备{DeviceId}] 输送线占用提升机（过提升机），上报运行");
+            }
+            _callTarget = (long)target;
+            if ((long)Num(it.Layer) == _callTarget)
+            {
+                _calling = false;
+                _dockLeftMs = Ms(it.DockMs);
+                return;
+            }
+            _calling = true;
+            _callMs = 0;
+            _vars[it.AtLayer] = 0L;
+            _log($"[设备{DeviceId}] 输送线叫层：{(long)Num(it.Layer)} 层 → {_callTarget} 层");
+        }
+
+        private void AdvanceCall(double elapsedMs)
+        {
+            var it = Spec.Interact;
+            if (it == null)
+            {
+                return;
+            }
+            if (_calling)
+            {
+                _callMs += elapsedMs;
+                double stepMs = Math.Max(1, Ms(it.LayerMs));
+                while (_callMs >= stepMs && (long)Num(it.Layer) != _callTarget)
+                {
+                    _callMs -= stepMs;
+                    long next = (long)Num(it.Layer) + Math.Sign(_callTarget - (long)Num(it.Layer));
+                    _vars[it.Layer] = next;
+                    foreach (var also in it.Also)
+                    {
+                        _vars[also] = next;
+                    }
+                }
+                if ((long)Num(it.Layer) == _callTarget)
+                {
+                    _calling = false;
+                    _vars[it.AtLayer] = 1L;
+                    _dockLeftMs = Ms(it.DockMs);
+                    _log($"[设备{DeviceId}] 到 {_callTarget} 层");
+                }
+            }
+            else if (_dockLeftMs > 0)
+            {
+                _dockLeftMs -= elapsedMs;
+            }
+        }
+
+        /// <summary>占用结束（送完货，或规则实例终止时的兜底）：没货就回空闲</summary>
+        private void ReleaseHold()
+        {
+            var it = Spec.Interact;
+            if (it == null || !_held)
+            {
+                return;
+            }
+            _held = false;
+            _calling = false;
+            _dockLeftMs = 0;
+            _vars[it.AtLayer] = 1L;
+            if (Num(it.HasCargo) == 0 && Num(it.State) == it.Busy)
+            {
+                _vars[it.State] = it.Idle;
+            }
+            _log($"[设备{DeviceId}] 输送线释放提升机");
+        }
+
+        public bool Done(string operation) => operation != "call" || (!_calling && _dockLeftMs <= 0);
+
+        public int TransferMs => 0;
+
+        public Cargo PeekCargo() => Spec.Interact != null && Num(Spec.Interact.HasCargo) != 0 ? _cargo ?? new Cargo { Placeholder = true } : null;
+
+        public bool CanGive(DeviceKind to) => Spec.Interact != null && Num(Spec.Interact.HasCargo) != 0 && !_calling && _dockLeftMs <= 0;
+
+        public bool CanTake(DeviceKind from) =>
+            Spec.Interact != null && Num(Spec.Interact.HasCargo) == 0 && !_calling && _dockLeftMs <= 0 && _running == null
+            && Num(Spec.Interact.State) < Spec.Interact.FaultFrom;
+
+        public void BeginTransfer(bool asSource, Cargo cargo)
+        {
+        }
+
+        public void PauseTransfer(bool asSource, bool paused, Cargo cargo)
+        {
+        }
+
+        public void CancelTransfer(bool asSource)
+        {
+        }
+
+        public Cargo GiveCargo(DeviceKind to)
+        {
+            var cargo = PeekCargo();
+            _vars[Spec.Interact.HasCargo] = 0L;
+            _cargo = null;
+            ReleaseHold();                       // 送出去了：这次过提升机结束
+            return cargo;
+        }
+
+        public void TakeCargo(Cargo cargo, DeviceKind from, bool afterTransfer)
+        {
+            _vars[Spec.Interact.HasCargo] = 1L;
+            _cargo = cargo;
         }
 
         // ===== 执行步骤 =====

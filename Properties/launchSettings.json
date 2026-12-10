@@ -1,0 +1,8 @@
+{
+  "profiles": {
+    "RCS.Tools.RgvSimulatorGui": {
+      "commandName": "Project",
+      "commandLineArgs": "--project standard"
+    }
+  }
+}

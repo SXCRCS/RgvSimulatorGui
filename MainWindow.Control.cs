@@ -67,7 +67,7 @@ namespace Kean.Tools.RgvSimulatorGui
             }
             if (sim["conveyors"] is JsonObject conveyors)
             {
-                ConveyorPortBox.Text = Text(conveyors["port"], 49320);
+                ConveyorPortBox.Text = Text(conveyors["port"], 55100);
                 ConveyorServerBox.Text = Text(conveyors["server"], "S7 connection_19");
                 ConveyorStartIdBox.Text = Text(conveyors["startId"], 12001);
                 ConveyorCountBox.Text = Text(conveyors["count"], 23);
@@ -76,7 +76,7 @@ namespace Kean.Tools.RgvSimulatorGui
             }
             if (sim["hffl"] is JsonObject hffl)
             {
-                HfflPortBox.Text = Text(hffl["port"], 49321);
+                HfflPortBox.Text = Text(hffl["port"], 55101);
                 HfflStartIdBox.Text = Text(hffl["startId"], 1001);
                 HfflCountBox.Text = Text(hffl["count"], 1);
                 HfflServerPrefixBox.Text = Text(hffl["serverPrefix"], "S7 connection_");

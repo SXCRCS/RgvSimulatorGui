@@ -19,6 +19,7 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
     /// 5. 探货 11–14：做一个动作时间后回 0；界面“下次探货失败”时回 3。
     /// 6. 自恢复 20：先由界面注入“定位异常”（下一条运动任务走到 60% 停下，置定位异常位，回 4）；
     ///    收到 20 后按下发的距离反向回退，扫到码后坐标更新为 20 的起点坐标（全 0 时用出事那条任务的起点），清异常回 0。
+    ///    回退超过下发距离 + 容差仍没扫到码：向前走一半距离到安全位置，置扫码失败报警，回 3 等 PES 处理。
     /// 7. 换向：方向轴和当前不一样（X↔Y）时先花一个动作时间换向，换向状态 0x24 = 主轨 X 向，0x13 = 子轨 Y 向。
     /// 8. 充电：终点站点类型 5（充电桩）的运动任务做完自动开始充电（小车状态 3，每 2 秒电量 +1），下一条运动任务自动停止充电。
     /// </remarks>
@@ -57,8 +58,10 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
         private readonly HashSet<string> _errors = new(StringComparer.Ordinal);
         private Phase _phase;
         private Job _task, _faultedTask;
+        private long _faultMm;
         private double _phaseMs, _phaseTotalMs, _chargeMs, _drainMm;
         private int _actualZ;
+        private bool _recoverScanFail;
 
         private sealed class Job
         {
@@ -95,6 +98,9 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
         /// <summary>任务里距离为 0 时，按格数 × 这个值估算距离</summary>
         public int MmPerCell { get; set; } = 1000;
 
+        /// <summary>自恢复回退超过下发距离 + 这个容差仍没扫到码，进入保护分支</summary>
+        public int RecoverToleranceMm { get; set; } = 100;
+
         // ===== 反馈状态 =====
 
         /// <summary>当前逻辑坐标（上报的）；z 是上报层，随提升机换层时实际层另记（RCS 发“设置坐标”才改上报）</summary>
@@ -118,6 +124,7 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
         public bool ProbeFail;              // 下次探货回 3（一次性）
         public bool FailNextTask;           // 下一条任务回 3（一次性）
         public bool LocateFaultNext;        // 下一条运动任务走到 60% 定位异常，回 4 申请自恢复（一次性）
+        public bool RecoverScanFailNext;    // 下一条自恢复任务回退超容差仍扫不到码（一次性）
 
         public int Writes;
         public string LastWrite = "-";
@@ -250,7 +257,7 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
                 case LiftTask or LowerTask or SetCoordTask or ReleaseTask or ProbeXMinus or ProbeXPlus or ProbeYMinus or ProbeYPlus:
                     break;
                 case RecoverTask:
-                    if (_faultedTask == null && !_errors.Contains("Err_Dingwei"))
+                    if (_faultedTask == null && !_errors.Contains("Err_Dingwei") && !_errors.Contains("Err_HDingwei"))
                     {
                         Reject(task, ResultError, "没有定位异常，不用自恢复");
                         return;
@@ -408,8 +415,13 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
                     break;
                 case RecoverTask:
                     DriveDirection = Opposite(_faultedTask?.Type ?? MoveXMinus);
+                    _recoverScanFail = RecoverScanFailNext;
+                    RecoverScanFailNext = false;
                     Raised?.Invoke("leave", CellCode);
-                    Enter(Phase.Recover, _task.DistanceMm * 1000.0 / Math.Max(1, SpeedMmPerSec / 2));
+                    double recoverSpeed = Math.Max(1, SpeedMmPerSec / 2.0);
+                    double baseMs = _task.DistanceMm * 1000.0 / recoverSpeed;
+                    double toleranceMs = _recoverScanFail ? RecoverToleranceMm * 1000.0 / recoverSpeed : 0;
+                    Enter(Phase.Recover, baseMs + toleranceMs);
                     break;
                 case SetCoordTask:
                     // yzc 设置坐标（换层后）：坐标改成任务的起点（协议：起始坐标 = 当前层提升机坐标，后面都填 0）
@@ -457,6 +469,7 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
                 // yzc 注入的定位异常：停在 60% 处，置定位异常位，回 4 申请自恢复（坐标仍是起点）
                 LocateFaultNext = false;
                 _faultedTask = _task;
+                _faultMm = Distance;
                 _errors.Add(_task.Type is MoveXMinus or MoveXPlus ? "Err_Dingwei" : "Err_HDingwei");
                 _phase = Phase.Idle;
                 DriveDirection = 0;
@@ -471,6 +484,11 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
             }
             if (_phase == Phase.Recover)
             {
+                if (_recoverScanFail)
+                {
+                    ProtectRecover();
+                    return;
+                }
                 // yzc 自恢复：回退扫到码，坐标更新为 20 的起点（全 0 用出事那条任务的起点），清定位异常
                 bool given = _task.FromX != 0 || _task.FromY != 0 || _task.FromZ != 0;
                 X = given ? _task.FromX : _faultedTask?.FromX ?? X;
@@ -479,6 +497,7 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
                 _errors.Remove("Err_Dingwei");
                 _errors.Remove("Err_HDingwei");
                 _faultedTask = null;
+                _faultMm = 0;
                 _log($"穿梭板{DeviceId} 自恢复完成，扫到码，坐标 {Position}");
                 Raised?.Invoke("arrive", CellCode);
                 Complete(ResultDone);
@@ -495,6 +514,32 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
                 _log($"穿梭板{DeviceId} 到充电桩 {Position}，开始充电");
             }
             Complete(ResultDone);
+        }
+
+        /// <summary>自恢复保护分支：超过回退距离 + 容差没扫到码，向前走一半距离到安全位置，置扫码失败报警等 PES 处理</summary>
+        private void ProtectRecover()
+        {
+            long rollbackMm = _task.DistanceMm;
+            long halfMm = Math.Max(0, rollbackMm / 2);
+            if (_faultedTask != null)
+            {
+                bool alongX = _faultedTask.Type is MoveXMinus or MoveXPlus;
+                int sign = _faultedTask.Type is MoveXPlus or MoveYPlus ? 1 : -1;
+                long safeMm = Math.Max(0, _faultMm - halfMm);
+                int safeCells = (int)Math.Round(safeMm / (double)Math.Max(1, MmPerCell));
+                X = _faultedTask.FromX + (alongX ? sign * safeCells : 0);
+                Y = _faultedTask.FromY + (alongX ? 0 : sign * safeCells);
+                Z = _actualZ = _faultedTask.FromZ;
+            }
+            // yzc 扫码失败：定位异常保留，再加扫码失败位，等 PES 再恢复任务
+            _errors.Add("err_scan");
+            CarStatus = StatusFault;
+            TaskResult = ResultError;
+            Distance = rollbackMm;
+            _phase = Phase.Idle;
+            DriveDirection = 0;
+            _recoverScanFail = false;
+            Warn($"任务 #{_task.No} 自恢复回退 {rollbackMm}mm（容差 {RecoverToleranceMm}mm）仍未扫到码，向前走 {halfMm}mm 到安全位置 {Position}，置扫码失败报警，等 PES 处理");
         }
 
         private void FinishAction()
@@ -617,6 +662,7 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
         {
             _errors.Clear();
             _faultedTask = null;
+            _faultMm = 0;
             if (CarStatus is StatusFault or StatusControl)
             {
                 CarStatus = Charging ? StatusCharging : StatusReady;

@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="RCS.Tools.RgvSimulatorGui.csproj" />
+  <Project Path="Sim.Core\Sim.Core.csproj" />
+</Solution>

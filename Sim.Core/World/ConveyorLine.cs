@@ -30,6 +30,7 @@ namespace Kean.Tools.RgvSimulatorGui.World
                 device.Log = log ?? (_ => { });
                 device.Exists = id => Devices.Any(d => d.DeviceId == id) || world?.Find(id) != null;
                 device.IsDock = world?.Docks.Any(d => d.Conveyor == device.DeviceId) == true;
+                device.HasRoute = destination => world?.Routes.NextToward(device.DeviceId, destination) != null;
                 var handle = new Handle(this, device);
                 _handles[device.DeviceId] = handle;
                 device.Raised += handle.OnRaised;

@@ -78,8 +78,9 @@ namespace Kean.Tools.RgvSimulatorGui
                         device.Tracer = Trace.DeviceTracer.Create(device.DeviceId, device.Table ?? Protocol.ProtocolCatalog.Current?.PlcConveyor, device.Project);
                     }
                 }
-                var readIds = _devices.Select(d => d.ReadNodeId).Distinct().ToList();
-                var writeIds = _devices.Select(d => d.WriteNodeId).Distinct().ToList();
+                var readIds = _devices.Select(d => d.ReadNodeId).Where(id => id != null).Distinct().ToList();
+                // yzc 没有下行标签的输送线（只上报、不接 WCS 指令）不建写节点
+                var writeIds = _devices.Select(d => d.WriteNodeId).Where(id => id != null).Distinct().ToList();
                 foreach (var nodeId in readIds.Concat(writeIds).Distinct())
                 {
                     bool isRead = readIds.Contains(nodeId);
@@ -241,7 +242,7 @@ namespace Kean.Tools.RgvSimulatorGui
         {
             lock (Lock)
             {
-                if (!_readNodes.TryGetValue(device.ReadNodeId, out var node))
+                if (device.ReadNodeId == null || !_readNodes.TryGetValue(device.ReadNodeId, out var node))
                 {
                     return;
                 }
@@ -263,7 +264,7 @@ namespace Kean.Tools.RgvSimulatorGui
         {
             lock (Lock)
             {
-                if (!_writeNodes.TryGetValue(device.WriteNodeId, out var node))
+                if (device.WriteNodeId == null || !_writeNodes.TryGetValue(device.WriteNodeId, out var node))
                 {
                     return;
                 }
@@ -278,7 +279,7 @@ namespace Kean.Tools.RgvSimulatorGui
         {
             lock (Lock)
             {
-                if (!_writeNodes.TryGetValue(device.WriteNodeId, out var node))
+                if (device.WriteNodeId == null || !_writeNodes.TryGetValue(device.WriteNodeId, out var node))
                 {
                     return;
                 }
@@ -460,10 +461,19 @@ namespace Kean.Tools.RgvSimulatorGui
 
         public void Refresh()
         {
-            foreach (var name in new[] { nameof(State), nameof(StateText), nameof(StateKind), nameof(Instruction), nameof(HasCargo), nameof(CargoText), nameof(Destination), nameof(DestinationText), nameof(Action), nameof(ActionText), nameof(Writes), nameof(LastWrite) })
-            {
-                PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(name));
-            }
+            // yzc 只通知变了的值：98 节每拍无条件通知 12 个属性，表格就要整表重新测量排版（切到这页时会明显卡）
+            Notify(nameof(State), State);
+            Notify(nameof(StateText), StateText);
+            Notify(nameof(StateKind), StateKind);
+            Notify(nameof(Instruction), Instruction);
+            Notify(nameof(HasCargo), HasCargo);
+            Notify(nameof(CargoText), CargoText);
+            Notify(nameof(Destination), Destination);
+            Notify(nameof(DestinationText), DestinationText);
+            Notify(nameof(Action), Action);
+            Notify(nameof(ActionText), ActionText);
+            Notify(nameof(Writes), Writes);
+            Notify(nameof(LastWrite), LastWrite);
             // 「下一节」也是可编辑的，同样只在值变化时才通知
             if (NextText != _shownNext)
             {
@@ -483,6 +493,18 @@ namespace Kean.Tools.RgvSimulatorGui
                 _shownWriteArea = write;
                 PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(WriteAreaText)));
             }
+        }
+
+        private readonly System.Collections.Generic.Dictionary<string, object> _shown = new();
+
+        private void Notify(string name, object value)
+        {
+            if (_shown.TryGetValue(name, out var shown) && Equals(shown, value))
+            {
+                return;
+            }
+            _shown[name] = value;
+            PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(name));
         }
     }
 

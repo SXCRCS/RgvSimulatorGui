@@ -252,6 +252,16 @@
                                 </StackPanel>
                             </StackPanel>
                         </RadioButton>
+                        <RadioButton x:Name="NavRfid" Style="{StaticResource NavItem}" Tag="rfid" Checked="OnNavChecked"
+                                     ToolTip="RFID 读写器：连现场真机读卡（读写器取 RCS appsettings 的 Connections:Rfid）">
+                            <StackPanel Orientation="Horizontal">
+                                <Ellipse x:Name="RfidNavLed" Style="{StaticResource NavLed}"/>
+                                <StackPanel Margin="10,0,0,0">
+                                    <TextBlock Text="RFID 读写器" Style="{StaticResource NavTitle}"/>
+                                    <TextBlock x:Name="RfidNavStatus" Text="未启动" Style="{StaticResource NavStatus}"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </RadioButton>
                     <TextBlock Text="调试" Style="{StaticResource NavGroupLabel}"/>
                         <RadioButton x:Name="NavFields" Style="{StaticResource NavItem}" Tag="fields" Checked="OnNavChecked" ToolTip="按字段表自动列出每台在跑设备的全部字段，可手改的字段直接改">
                             <StackPanel Orientation="Horizontal">
@@ -554,7 +564,7 @@
                         <WrapPanel>
                             <StackPanel Style="{StaticResource Field}">
                                 <TextBlock Text="OPC 端口" Style="{StaticResource FieldCaption}"/>
-                                <ui:TextBox x:Name="HfflPortBox" Width="96" Text="49321" ClearButtonEnabled="False"
+                                <ui:TextBox x:Name="HfflPortBox" Width="96" Text="55101" ClearButtonEnabled="False"
                                             ToolTip="不能和输送线的 OPC 端口相同；RCS 的 appsettings 里各车连接指到 opc.tcp://127.0.0.1:这个端口"/>
                             </StackPanel>
                             <StackPanel Style="{StaticResource Field}">
@@ -825,6 +835,12 @@
                                     <TextBlock Text="失联超时 ms" Style="{StaticResource FieldCaption}"/>
                                     <ui:TextBox x:Name="GalaxisLostBox" Width="88" Text="3000" ClearButtonEnabled="False"
                                                 LostFocus="OnGalaxisDurationCommit" KeyDown="OnGalaxisDurationKeyDown" ToolTip="连着但这么久没收到心跳回复就报失联"/>
+                                </StackPanel>
+                                <StackPanel Style="{StaticResource Field}">
+                                    <TextBlock Text="自恢复容差 mm" Style="{StaticResource FieldCaption}"/>
+                                    <ui:TextBox x:Name="GalaxisToleranceBox" Width="110" Text="100" ClearButtonEnabled="False"
+                                                LostFocus="OnGalaxisDurationCommit" KeyDown="OnGalaxisDurationKeyDown"
+                                                ToolTip="自恢复回退超过下发距离 + 该容差仍未扫到码，触发保护分支"/>
                                 </StackPanel>
                                 <StackPanel Style="{StaticResource Field}">
                                     <TextBlock Text="初始坐标（x-y-z，逗号分隔，按车号顺序）" Style="{StaticResource FieldCaption}"/>
@@ -1142,7 +1158,7 @@
                             <WrapPanel>
                                 <StackPanel Style="{StaticResource Field}">
                                     <TextBlock Text="OPC 端口" Style="{StaticResource FieldCaption}"/>
-                                    <ui:TextBox x:Name="ConveyorPortBox" Width="96" Text="49321" ClearButtonEnabled="False"/>
+                                    <ui:TextBox x:Name="ConveyorPortBox" Width="96" Text="55101" ClearButtonEnabled="False"/>
                                 </StackPanel>
                                 <StackPanel Style="{StaticResource Field}">
                                     <TextBlock Text="连接名 server" Style="{StaticResource FieldCaption}"/>
@@ -1283,6 +1299,77 @@
                                 </StackPanel>
                             </Grid>
                         </DockPanel>
+                    </Border>
+                </Grid>
+
+                <!-- ================= RFID 读写器 ================= -->
+                <Grid x:Name="RfidPage" Grid.Row="0" Visibility="Collapsed">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+
+                    <StackPanel Grid.Row="0" Margin="4,4,0,14">
+                        <TextBlock Text="RFID 读写器" Style="{StaticResource PageTitle}"/>
+                        <TextBlock Style="{StaticResource PageSubtitle}"
+                                   Text="连现场真机读卡 · 读写器取 RCS appsettings 的 Connections:Rfid · 读卡流程同 RCS（停止 → 连续读 → 第一张或超时 → 停止）"/>
+                    </StackPanel>
+
+                    <!-- 读卡参数 + 按钮 -->
+                    <Border Grid.Row="1" Style="{StaticResource Card}" Padding="16,12,16,6" Margin="0,0,0,10">
+                        <WrapPanel VerticalAlignment="Center">
+                            <StackPanel Style="{StaticResource Field}">
+                                <TextBlock Text="标签协议" Style="{StaticResource FieldCaption}"/>
+                                <ComboBox x:Name="RfidProtocolBox" Width="150" SelectedIndex="0" ToolTip="现场标签是国军标 GJB；用 6C 读不到">
+                                    <ComboBoxItem Tag="GJB" Content="GJB 国军标"/>
+                                    <ComboBoxItem Tag="6C" Content="6C（EPC）"/>
+                                </ComboBox>
+                            </StackPanel>
+                            <StackPanel Style="{StaticResource Field}">
+                                <TextBlock Text="天线" Style="{StaticResource FieldCaption}"/>
+                                <ui:TextBox x:Name="RfidAntennaBox" Width="110" Text="1,2,3,4" ClearButtonEnabled="False" ToolTip="天线号，逗号分隔"/>
+                            </StackPanel>
+                            <StackPanel Style="{StaticResource Field}">
+                                <TextBlock Text="超时 ms" Style="{StaticResource FieldCaption}"/>
+                                <ui:TextBox x:Name="RfidTimeoutBox" Width="90" Text="2000" ClearButtonEnabled="False"/>
+                            </StackPanel>
+                            <ui:Button x:Name="RfidReadBtn" Content="读卡" Appearance="Primary" Icon="{ui:SymbolIcon Tag24}" Margin="4,0,8,10" VerticalAlignment="Bottom"
+                                       IsEnabled="False" Click="OnRfidReadClick" ToolTip="选中的读写器读一次"/>
+                            <ui:Button x:Name="RfidReadAllBtn" Content="全部读卡" Icon="{ui:SymbolIcon TagMultiple24}" Margin="0,0,8,10" VerticalAlignment="Bottom"
+                                       IsEnabled="False" Click="OnRfidReadAllClick" ToolTip="每台读写器各读一次"/>
+                        </WrapPanel>
+                    </Border>
+
+                    <!-- 读写器表 -->
+                    <Border Grid.Row="2" Style="{StaticResource Card}" Padding="4,10,4,4">
+                        <Grid>
+                            <DataGrid x:Name="RfidGrid" Style="{StaticResource DeviceGrid}">
+                                <DataGrid.Columns>
+                                    <DataGridTemplateColumn Header="读写器" Width="Auto" CellTemplate="{StaticResource DeviceIdCell}"/>
+                                    <DataGridTextColumn Header="入口" Width="Auto" IsReadOnly="True" Binding="{Binding Entries}" ElementStyle="{StaticResource CellRead}"/>
+                                    <DataGridTextColumn Header="地址" Width="Auto" IsReadOnly="True" Binding="{Binding FieldAddress}" ElementStyle="{StaticResource CellMono}"/>
+                                    <DataGridTemplateColumn Header="连接" Width="Auto" CellTemplate="{StaticResource LinkPillCell}"/>
+                                    <DataGridTemplateColumn Header="状态" Width="Auto" CellTemplate="{StaticResource StatePillCell}"/>
+                                    <DataGridTextColumn Header="读到的标签" Width="Auto" MinWidth="110" IsReadOnly="True" Binding="{Binding LastTag}">
+                                        <DataGridTextColumn.ElementStyle>
+                                            <Style TargetType="TextBlock" BasedOn="{StaticResource CellMono}">
+                                                <Setter Property="FontWeight" Value="Bold"/>
+                                                <Setter Property="FontSize" Value="14"/>
+                                            </Style>
+                                        </DataGridTextColumn.ElementStyle>
+                                    </DataGridTextColumn>
+                                    <DataGridTextColumn Header="时间" Width="Auto" IsReadOnly="True" Binding="{Binding LastTime}" ElementStyle="{StaticResource CellMono}"/>
+                                    <DataGridTextColumn Header="成功/次数" Width="Auto" IsReadOnly="True" Binding="{Binding Counts}" ElementStyle="{StaticResource CellReadNum}"/>
+                                    <DataGridTextColumn Header="天线前全部" Width="Auto" MinWidth="120" IsReadOnly="True" Binding="{Binding AllTags}" ElementStyle="{StaticResource CellMono}"/>
+                                    <DataGridTextColumn Header="说明" Width="*" MinWidth="200" IsReadOnly="True" Binding="{Binding LastResult}" ElementStyle="{StaticResource CellRead}"/>
+                                </DataGrid.Columns>
+                            </DataGrid>
+                            <StackPanel x:Name="RfidEmptyHint" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,36,0,0" IsHitTestVisible="False">
+                                <ui:SymbolIcon Symbol="Tag24" FontSize="40" HorizontalAlignment="Center" Foreground="{DynamicResource TextFillColorDisabledBrush}"/>
+                                <TextBlock Text="没有读写器：RCS 的 appsettings 里配 Connections:Rfid（名称 → IP:端口），加载项目后自动连接" Margin="0,10,0,0" Foreground="{DynamicResource TextFillColorTertiaryBrush}"/>
+                            </StackPanel>
+                        </Grid>
                     </Border>
                 </Grid>
 
@@ -1453,17 +1540,21 @@
                     </StackPanel>
                     <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
                         <StackPanel MaxWidth="820" HorizontalAlignment="Left">
-                            <!-- 项目：地图 / 设备清单的来源（RCS 库或快照），只在启动时读；「重新加载」再读一次库并重建设备 -->
+                            <!-- 项目：直接启动时先不加载，「选择项目」勾选要跑的（可多选、可全不勾停掉）；「重新加载」再读一次库并重建设备 -->
                             <Border Style="{StaticResource Card}" Margin="0,0,0,8">
                                 <DockPanel>
-                                    <ui:Button x:Name="ReloadProjectBtn" DockPanel.Dock="Right" Content="重新加载" Icon="{ui:SymbolIcon ArrowSync24}"
-                                               VerticalAlignment="Center" Margin="16,0,0,0" Click="OnReloadProjectClick"
-                                               ToolTip="重新从 RCS 库读地图和设备清单（--offline 时只读快照），停掉全部设备后按配置重建"/>
+                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0,0,0">
+                                        <ui:Button x:Name="PickProjectBtn" Content="选择项目" Icon="{ui:SymbolIcon AppsList24}" Appearance="Primary"
+                                                   Margin="0,0,8,0" Click="OnPickProjectClick"
+                                                   ToolTip="勾选要加载的项目（可同时选几个，都不勾 = 全部停掉），停掉全部设备后按新项目重建"/>
+                                        <ui:Button x:Name="ReloadProjectBtn" Content="重新加载" Icon="{ui:SymbolIcon ArrowSync24}" Click="OnReloadProjectClick"
+                                                   ToolTip="重新从 RCS 库读当前项目的地图和设备清单（--offline 时只读快照），停掉全部设备后按配置重建"/>
+                                    </StackPanel>
                                     <ui:SymbolIcon DockPanel.Dock="Left" Symbol="Database24" FontSize="22" Margin="0,2,14,0" VerticalAlignment="Top"
                                                    Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
                                     <StackPanel>
                                         <TextBlock Text="项目" FontWeight="SemiBold"/>
-                                        <TextBlock Text="地图和设备清单启动时从 RCS 库读一次（库连不上用快照）；重新加载会停掉全部设备再按配置重建"
+                                        <TextBlock Text="直接启动先不加载，在这里选要跑的项目（可多选，都不勾 = 全部停掉）；地图和设备清单加载时从 RCS 库读（库连不上用快照）；切换和重新加载都会先停掉全部设备再重建"
                                                    Margin="0,2,0,6" Style="{StaticResource Hint}" TextWrapping="Wrap"/>
                                         <TextBlock x:Name="ProjectStatusText" FontSize="12" TextWrapping="Wrap" Text="—"
                                                    FontFamily="Cascadia Mono, Microsoft YaHei UI" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
@@ -1714,6 +1805,8 @@
                                                 <ui:ToggleSwitch Content="起点校验" Margin="0,0,20,6" IsChecked="{Binding StrictStart, Mode=TwoWay}"
                                                                  ToolTip="任务起点和车当前坐标不符就回 3；默认关：照 RCS 给的起点出发"/>
                                                 <ui:ToggleSwitch Content="下次探货失败" Margin="0,0,0,6" IsChecked="{Binding ProbeFail, Mode=TwoWay}" ToolTip="下一条探货任务（11–14）回 3"/>
+                                                <ui:ToggleSwitch Content="下次回退扫码失败" Margin="0,0,0,6" IsChecked="{Binding RecoverScanFail, Mode=TwoWay}"
+                                                                 ToolTip="下一条自恢复任务（20）回退超过下发距离 + 容差仍扫不到码：向前走一半距离到安全位置，置扫码失败报警并回 3，等 PES 处理"/>
                                             </WrapPanel>
 
                                             <TextBlock Grid.Row="1" Grid.Column="0" Text="手工任务" Style="{StaticResource GroupLabel}"/>

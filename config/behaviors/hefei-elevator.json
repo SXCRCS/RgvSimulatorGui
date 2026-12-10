@@ -9,6 +9,10 @@
   "params": { "layerMs": 1500, "workMs": 2000 },
   "init": { "state": 0, "layer": 1, "positionlayer": 1, "atLayer": 1, "hasCargo": 0, "allowIn": 0, "allowOut": 0 },
   "editable": ["state", "layer", "positionlayer", "hasCargo", "atLayer", "allowIn", "allowOut"],
+  // 过提升机（PLC 自己联动，WCS 只给输送线下指令）：输送线叫层 → 升降（每层 layerMs）→ 到层对接 workMs → 接货 / 送货；
+  // 占用期间 state 报 1（运行），送完货回 0
+  "interaction": { "layer": "layer", "also": ["positionlayer"], "atLayer": "atLayer", "hasCargo": "hasCargo",
+                   "state": "state", "idle": 0, "busy": 1, "faultFrom": 30, "layerMs": "layerMs", "dockMs": "workMs" },
   "commands": [
     { "name": "复位", "when": "cmd.header == 4", "anytime": true, "abort": true,
       "steps": [ { "set": { "state": 0, "instruction": 0, "atLayer": 1 } } ] },
