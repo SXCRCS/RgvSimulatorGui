@@ -1,0 +1,184 @@
+[
+  {
+    "id": 1001,
+    "source": "wcs_device",
+    "type": "Shuttle",
+    "name": "1001-穿梭板",
+    "driver": "FourWayVehicleGalaxisDriver",
+    "disabled": false,
+    "params": {
+      "connection": "GalaxisTcpConnection",
+      "tcpNo": 1,
+      "swapXY": true,
+      "server": "Galaxis"
+    }
+  },
+  {
+    "id": 1002,
+    "source": "wcs_device",
+    "type": "Shuttle",
+    "name": "1002-穿梭板",
+    "driver": "FourWayVehicleGalaxisDriver",
+    "disabled": false,
+    "params": {
+      "connection": "GalaxisTcpConnection",
+      "tcpNo": 2,
+      "swapXY": true,
+      "server": "Galaxis"
+    }
+  },
+  {
+    "id": 1003,
+    "source": "wcs_device",
+    "type": "Shuttle",
+    "name": "1003-穿梭板",
+    "driver": "FourWayVehicleGalaxisDriver",
+    "disabled": false,
+    "params": {
+      "connection": "GalaxisTcpConnection",
+      "tcpNo": 3,
+      "swapXY": true,
+      "server": "Galaxis"
+    }
+  },
+  {
+    "id": 1004,
+    "source": "wcs_device",
+    "type": "Shuttle",
+    "name": "1004-穿梭板",
+    "driver": "FourWayVehicleGalaxisDriver",
+    "disabled": false,
+    "params": {
+      "connection": "GalaxisTcpConnection",
+      "tcpNo": 4,
+      "swapXY": true,
+      "server": "Galaxis"
+    }
+  },
+  {
+    "id": 1005,
+    "source": "wcs_device",
+    "type": "Shuttle",
+    "name": "1005-穿梭板",
+    "driver": "FourWayVehicleGalaxisDriver",
+    "disabled": false,
+    "params": {
+      "connection": "GalaxisTcpConnection",
+      "tcpNo": 5,
+      "swapXY": true,
+      "server": "Galaxis"
+    }
+  },
+  {
+    "id": 1006,
+    "source": "wcs_device",
+    "type": "Shuttle",
+    "name": "1006-穿梭板",
+    "driver": "FourWayVehicleGalaxisDriver",
+    "disabled": false,
+    "params": {
+      "connection": "GalaxisTcpConnection",
+      "tcpNo": 6,
+      "swapXY": true,
+      "server": "Galaxis"
+    }
+  },
+  {
+    "id": 1007,
+    "source": "wcs_device",
+    "type": "Shuttle",
+    "name": "1007-穿梭板",
+    "driver": "FourWayVehicleGalaxisDriver",
+    "disabled": false,
+    "params": {
+      "connection": "GalaxisTcpConnection",
+      "tcpNo": 7,
+      "swapXY": true,
+      "server": "Galaxis"
+    }
+  },
+  {
+    "id": 1008,
+    "source": "wcs_device",
+    "type": "Shuttle",
+    "name": "1008-穿梭板",
+    "driver": "FourWayVehicleGalaxisDriver",
+    "disabled": false,
+    "params": {
+      "connection": "GalaxisTcpConnection",
+      "tcpNo": 8,
+      "swapXY": true,
+      "server": "Galaxis"
+    }
+  },
+  {
+    "id": 1009,
+    "source": "wcs_device",
+    "type": "Shuttle",
+    "name": "1009-穿梭板",
+    "driver": "FourWayVehicleGalaxisDriver",
+    "disabled": false,
+    "params": {
+      "connection": "GalaxisTcpConnection",
+      "tcpNo": 9,
+      "swapXY": true,
+      "server": "Galaxis"
+    }
+  },
+  {
+    "id": 1010,
+    "source": "wcs_device",
+    "type": "Shuttle",
+    "name": "1010-穿梭板",
+    "driver": "FourWayVehicleGalaxisDriver",
+    "disabled": false,
+    "params": {
+      "connection": "GalaxisTcpConnection",
+      "tcpNo": 10,
+      "swapXY": true,
+      "server": "Galaxis"
+    }
+  },
+  {
+    "id": 1011,
+    "source": "wcs_device",
+    "type": "Shuttle",
+    "name": "1011-穿梭板",
+    "driver": "FourWayVehicleGalaxisDriver",
+    "disabled": false,
+    "params": {
+      "connection": "GalaxisTcpConnection",
+      "tcpNo": 11,
+      "swapXY": true,
+      "server": "Galaxis"
+    }
+  },
+  {
+    "id": 1012,
+    "source": "wcs_device",
+    "type": "Shuttle",
+    "name": "1012-穿梭板",
+    "driver": "FourWayVehicleGalaxisDriver",
+    "disabled": false,
+    "params": {
+      "connection": "GalaxisTcpConnection",
+      "tcpNo": 12,
+      "swapXY": true,
+      "server": "Galaxis"
+    }
+  },
+  {
+    "id": 1013,
+    "source": "wcs_device",
+    "type": "Shuttle",
+    "name": "1013-穿梭板",
+    "driver": "FourWayVehicleGalaxisDriver",
+    "disabled": false,
+    "params": {
+      "connection": "GalaxisTcpConnection",
+      "tcpNo": 13,
+      "swapXY": true,
+      "server": "Galaxis"
+    }
+  }
+]

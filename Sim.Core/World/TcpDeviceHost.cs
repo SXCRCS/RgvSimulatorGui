@@ -6,6 +6,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Net;
 
 namespace Kean.Tools.RgvSimulatorGui.World
 {
@@ -29,21 +30,36 @@ namespace Kean.Tools.RgvSimulatorGui.World
         private int _seq;
         private volatile bool _justConnected;
 
-        public TcpDeviceHost(int device, ProtocolTable table, TBehavior behavior, string rcsHost, int rcsPort, SimClock clock, Action<string> log, string project = null)
+        /// <param name="protocolDevice">帧里的车上设备号（u8，1–255）；0 = 用 RCS 设备号的低字节</param>
+        public TcpDeviceHost(int device, ProtocolTable table, TBehavior behavior, string rcsHost, int rcsPort, SimClock clock, Action<string> log, string project = null, int protocolDevice = 0)
             : base(device, table, behavior, clock, log, project)
         {
             if (!table.IsTcp || table.Framing == null)
             {
                 throw new ProtocolException($"{table.Name} 不是 tcp 字段表，不能给 TCP 设备用");
             }
+            WireDevice = protocolDevice is >= 1 and <= 255 ? protocolDevice : device & 0xFF;
+            if (WireDevice == 0)
+            {
+                WireDevice = 1;
+            }
             _tracer = DeviceTracer.Create(device, table, project);
             Client = new TcpFrameClient(rcsHost, rcsPort, table.Framing, $"设备{device}", log);
+            // RCS 的 TCP 服务端按远端 IP 踢旧连接；同一台模拟机跑多台车时不能都用 127.0.0.1，
+            // 给每台车分配 127.0.0.2–127.0.0.255 的独立回环源地址。
+            if (IPAddress.TryParse(rcsHost, out var target) && IPAddress.IsLoopback(target) && WireDevice is >= 1 and <= 254)
+            {
+                Client.LocalAddress = IPAddress.Parse($"127.0.0.{WireDevice + 1}");
+            }
             Client.FrameReceived += frame => _pending.Enqueue(frame);
             Client.Connected += () => _justConnected = true;
             Client.BadData += message => Log($"设备{device} 收到坏数据：{message}");
         }
 
         public TcpFrameClient Client { get; }
+
+        /// <summary>车上协议设备号（报文 deviceNo，1–255）；RCS 车号可以大于 255</summary>
+        public int WireDevice { get; }
 
         /// <summary>心跳周期（协议：500 ms）</summary>
         public int HeartbeatMs { get; set; } = 500;
@@ -122,7 +138,7 @@ namespace Kean.Tools.RgvSimulatorGui.World
             }
             var fields = layout.Decode(frame);
             long target = fields.Int("deviceNo");
-            if (layout.Find("deviceNo") != null && target != 0 && target != (Device & 0xFF))
+            if (layout.Find("deviceNo") != null && target != 0 && target != WireDevice)
             {
                 Log($"设备{Device} 收到发给设备 {target} 的帧，忽略");
                 return;
@@ -167,7 +183,7 @@ namespace Kean.Tools.RgvSimulatorGui.World
             }
             if (layout.Find("deviceNo") != null)
             {
-                fields["deviceNo"] = (long)(Device & 0xFF);
+                fields["deviceNo"] = (long)WireDevice;
             }
             var frame = new byte[layout.FrameBytes];
             layout.EncodeInto(frame, fields);
@@ -203,7 +219,7 @@ namespace Kean.Tools.RgvSimulatorGui.World
             fields["seqNo"] = 0L;
             if (layout.Find("deviceNo") != null)
             {
-                fields["deviceNo"] = (long)(Device & 0xFF);
+                fields["deviceNo"] = (long)WireDevice;
             }
             var frame = new byte[layout.FrameBytes];
             layout.EncodeInto(frame, fields);

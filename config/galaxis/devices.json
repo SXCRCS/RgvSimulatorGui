@@ -9,5 +9,137 @@
       "connection": "TcpConnection",
       "server": "Galaxis"
     }
+  },
+  {
+    "id": 2,
+    "source": "wcs_device",
+    "type": "Shuttle",
+    "driver": "",
+    "disabled": false,
+    "params": {
+      "connection": "TcpConnection",
+      "server": "Galaxis"
+    }
+  },
+  {
+    "id": 3,
+    "source": "wcs_device",
+    "type": "Shuttle",
+    "driver": "",
+    "disabled": false,
+    "params": {
+      "connection": "TcpConnection",
+      "server": "Galaxis"
+    }
+  },
+  {
+    "id": 4,
+    "source": "wcs_device",
+    "type": "Shuttle",
+    "driver": "",
+    "disabled": false,
+    "params": {
+      "connection": "TcpConnection",
+      "server": "Galaxis"
+    }
+  },
+  {
+    "id": 5,
+    "source": "wcs_device",
+    "type": "Shuttle",
+    "driver": "",
+    "disabled": false,
+    "params": {
+      "connection": "TcpConnection",
+      "server": "Galaxis"
+    }
+  },
+  {
+    "id": 6,
+    "source": "wcs_device",
+    "type": "Shuttle",
+    "driver": "",
+    "disabled": false,
+    "params": {
+      "connection": "TcpConnection",
+      "server": "Galaxis"
+    }
+  },
+  {
+    "id": 7,
+    "source": "wcs_device",
+    "type": "Shuttle",
+    "driver": "",
+    "disabled": false,
+    "params": {
+      "connection": "TcpConnection",
+      "server": "Galaxis"
+    }
+  },
+  {
+    "id": 8,
+    "source": "wcs_device",
+    "type": "Shuttle",
+    "driver": "",
+    "disabled": false,
+    "params": {
+      "connection": "TcpConnection",
+      "server": "Galaxis"
+    }
+  },
+  {
+    "id": 9,
+    "source": "wcs_device",
+    "type": "Shuttle",
+    "driver": "",
+    "disabled": false,
+    "params": {
+      "connection": "TcpConnection",
+      "server": "Galaxis"
+    }
+  },
+  {
+    "id": 10,
+    "source": "wcs_device",
+    "type": "Shuttle",
+    "driver": "",
+    "disabled": false,
+    "params": {
+      "connection": "TcpConnection",
+      "server": "Galaxis"
+    }
+  },
+  {
+    "id": 11,
+    "source": "wcs_device",
+    "type": "Shuttle",
+    "driver": "",
+    "disabled": false,
+    "params": {
+      "connection": "TcpConnection",
+      "server": "Galaxis"
+    }
+  },
+  {
+    "id": 12,
+    "source": "wcs_device",
+    "type": "Shuttle",
+    "driver": "",
+    "disabled": false,
+    "params": {
+      "connection": "TcpConnection",
+      "server": "Galaxis"
+    }
+  },
+  {
+    "id": 13,
+    "source": "wcs_device",
+    "type": "Shuttle",
+    "driver": "",
+    "disabled": false,
+    "params": {
+      "connection": "TcpConnection",
+      "server": "Galaxis"
+    }
   }
 ]

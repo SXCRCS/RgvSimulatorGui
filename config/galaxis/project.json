@@ -12,7 +12,7 @@
   ],
   "params": {
     "GalaxisShuttle": {
-      "speedMmPerSec": 1000,
+      "stepMs": 1000,
       "actionMs": 1500,
       "heartbeatMs": 500,
       "lostTimeoutMs": 3000,

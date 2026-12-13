@@ -779,13 +779,14 @@
                                 <TextBlock Text="启动参数" FontWeight="SemiBold" VerticalAlignment="Center"/>
                                 <TextBlock Margin="14,0,0,0" Style="{StaticResource Hint}">
                                     <TextBlock.Text>
-                                        <MultiBinding StringFormat="连 RCS {0}:{1} · 车 {2} 起 {3} 台 · 字段表 {4} · {5} mm/s · 心跳 {6} ms · 失联 {7} ms">
+                                        <MultiBinding StringFormat="连 RCS {0}:{1} · 车 {2} 起 {3} 台 · 字段表 {4} · 每格 {5} ms · 动作 {6} ms · 心跳 {7} ms · 失联 {8} ms">
                                             <Binding ElementName="GalaxisHostBox" Path="Text"/>
                                             <Binding ElementName="GalaxisPortBox" Path="Text"/>
                                             <Binding ElementName="GalaxisStartIdBox" Path="Text"/>
                                             <Binding ElementName="GalaxisCountBox" Path="Text"/>
                                             <Binding ElementName="GalaxisTableBox" Path="SelectedItem"/>
-                                            <Binding ElementName="GalaxisSpeedBox" Path="Text"/>
+                                            <Binding ElementName="GalaxisStepBox" Path="Text"/>
+                                            <Binding ElementName="GalaxisActionBox" Path="Text"/>
                                             <Binding ElementName="GalaxisBeatBox" Path="Text"/>
                                             <Binding ElementName="GalaxisLostBox" Path="Text"/>
                                         </MultiBinding>
@@ -805,7 +806,7 @@
                                 </StackPanel>
                                 <StackPanel Style="{StaticResource Field}">
                                     <TextBlock Text="起始车号" Style="{StaticResource FieldCaption}"/>
-                                    <ui:TextBox x:Name="GalaxisStartIdBox" Width="80" Text="1" ClearButtonEnabled="False" ToolTip="设备号 1–255（报文里 1 个字节）"/>
+                                    <ui:TextBox x:Name="GalaxisStartIdBox" Width="80" Text="1" ClearButtonEnabled="False" ToolTip="RCS 车号，可大于 255；车上协议设备号自动按 1–255 分配（报文里 1 个字节）"/>
                                 </StackPanel>
                                 <StackPanel Style="{StaticResource Field}">
                                     <TextBlock Text="车数" Style="{StaticResource FieldCaption}"/>
@@ -817,9 +818,9 @@
                                               ToolTip="galaxis-shuttle = 协议表格版（下发 25 / 心跳 51 字节）；galaxis-shuttle-v32 = 报文示例版（23 / 32 字节）。RCS 发来的帧长对不上时日志会提示"/>
                                 </StackPanel>
                                 <StackPanel Style="{StaticResource Field}">
-                                    <TextBlock Text="速度 mm/s" Style="{StaticResource FieldCaption}"/>
-                                    <ui:TextBox x:Name="GalaxisSpeedBox" Width="88" Text="1000" ClearButtonEnabled="False"
-                                                LostFocus="OnGalaxisDurationCommit" KeyDown="OnGalaxisDurationKeyDown" ToolTip="运动耗时 = 距离 ÷ 速度；回车或离开即生效"/>
+                                    <TextBlock Text="每格 ms" Style="{StaticResource FieldCaption}"/>
+                                    <ui:TextBox x:Name="GalaxisStepBox" Width="88" Text="1000" ClearButtonEnabled="False"
+                                                LostFocus="OnGalaxisDurationCommit" KeyDown="OnGalaxisDurationKeyDown" ToolTip="走满一格更新条码和地图（10–60000 ms）。每格用时短于心跳周期时，一帧可能跨多格。回车或离开即生效"/>
                                 </StackPanel>
                                 <StackPanel Style="{StaticResource Field}">
                                     <TextBlock Text="动作 ms" Style="{StaticResource FieldCaption}"/>
@@ -843,8 +844,8 @@
                                                 ToolTip="自恢复回退超过下发距离 + 该容差仍未扫到码，触发保护分支"/>
                                 </StackPanel>
                                 <StackPanel Style="{StaticResource Field}">
-                                    <TextBlock Text="初始坐标（x-y-z，逗号分隔，按车号顺序）" Style="{StaticResource FieldCaption}"/>
-                                    <ui:TextBox x:Name="GalaxisPositionsBox" Width="300" Text="1-1-1,3-1-1,5-1-1" ClearButtonEnabled="False"/>
+                                    <TextBlock Text="初始坐标（层-排-列，逗号分隔，按车号顺序）" Style="{StaticResource FieldCaption}"/>
+                                    <ui:TextBox x:Name="GalaxisPositionsBox" Width="300" Text="1-1-1,1-2-1,1-3-1" ClearButtonEnabled="False"/>
                                 </StackPanel>
                             </WrapPanel>
                             <WrapPanel Margin="0,2,0,6">
@@ -886,13 +887,18 @@
                                             <DataGridTextColumn Header="项目" Width="Auto" IsReadOnly="True" Binding="{Binding Project}" ElementStyle="{StaticResource CellMuted}"/>
                                             <DataGridTemplateColumn Header="车号" Width="Auto" CellTemplate="{StaticResource DeviceIdCell}"/>
                                             <DataGridTemplateColumn Header="连接" Width="Auto" CellTemplate="{StaticResource LinkPillCell}"/>
-                                            <DataGridTextColumn Header="坐标 x-y-z" Width="Auto" Binding="{Binding Position}" CellStyle="{StaticResource EditCell}" ElementStyle="{StaticResource CellEdit}" EditingElementStyle="{StaticResource CellEditBox}"/>
+                                            <DataGridTextColumn Header="实际 层-排-列" Width="Auto" Binding="{Binding Position}" CellStyle="{StaticResource EditCell}" ElementStyle="{StaticResource CellEdit}" EditingElementStyle="{StaticResource CellEditBox}"/>
                                             <DataGridTemplateColumn Header="状态" Width="Auto" CellTemplate="{StaticResource StatePillCell}"/>
                                             <DataGridTextColumn Header="任务号" Width="Auto" IsReadOnly="True" Binding="{Binding TaskNo}" ElementStyle="{StaticResource CellReadNum}"/>
                                             <DataGridTextColumn Header="任务" Width="Auto" IsReadOnly="True" Binding="{Binding TaskText}" ElementStyle="{StaticResource CellRead}"/>
                                             <DataGridTextColumn Header="结果" Width="Auto" IsReadOnly="True" Binding="{Binding ResultText}" ElementStyle="{StaticResource CellRead}"/>
                                             <DataGridTextColumn Header="行驶 mm" Width="Auto" IsReadOnly="True" Binding="{Binding Distance}" ElementStyle="{StaticResource CellReadNum}"/>
                                             <DataGridTextColumn Header="条码" Width="Auto" IsReadOnly="True" Binding="{Binding BarcodeText}" ElementStyle="{StaticResource CellMono}"/>
+                                            <DataGridTextColumn Width="Auto" IsReadOnly="True" Binding="{Binding ReportedPosition}" ElementStyle="{StaticResource CellMono}">
+                                                <DataGridTextColumn.Header>
+                                                    <TextBlock Text="逻辑坐标" ToolTip="心跳 curZ-curX-curY（层-排-列）。行驶中保持任务起点，到站完成后更新为终点。"/>
+                                                </DataGridTextColumn.Header>
+                                            </DataGridTextColumn>
                                             <DataGridTextColumn Header="托板" Width="Auto" IsReadOnly="True" Binding="{Binding PalletText}" ElementStyle="{StaticResource CellRead}"/>
                                             <DataGridTextColumn Header="换向" Width="Auto" IsReadOnly="True" Binding="{Binding AxisText}" ElementStyle="{StaticResource CellRead}"/>
                                             <DataGridTextColumn Header="方向" Width="Auto" IsReadOnly="True" Binding="{Binding DirectionText}" ElementStyle="{StaticResource CellRead}"/>
@@ -1540,7 +1546,7 @@
                     </StackPanel>
                     <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
                         <StackPanel MaxWidth="820" HorizontalAlignment="Left">
-                            <!-- 项目：直接启动时先不加载，「选择项目」勾选要跑的（可多选、可全不勾停掉）；「重新加载」再读一次库并重建设备 -->
+                            <!-- 项目：直接启动时先不加载，「选择项目」勾选要跑的（可多选、可全不勾停掉）；「重新加载」按项目配置重读并重建设备 -->
                             <Border Style="{StaticResource Card}" Margin="0,0,0,8">
                                 <DockPanel>
                                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0,0,0">
@@ -1548,13 +1554,13 @@
                                                    Margin="0,0,8,0" Click="OnPickProjectClick"
                                                    ToolTip="勾选要加载的项目（可同时选几个，都不勾 = 全部停掉），停掉全部设备后按新项目重建"/>
                                         <ui:Button x:Name="ReloadProjectBtn" Content="重新加载" Icon="{ui:SymbolIcon ArrowSync24}" Click="OnReloadProjectClick"
-                                                   ToolTip="重新从 RCS 库读当前项目的地图和设备清单（--offline 时只读快照），停掉全部设备后按配置重建"/>
+                                                   ToolTip="按项目配置重新加载地图和设备清单；快照优先的项目直接读本地快照，不连 RCS 库。停掉全部设备后重建"/>
                                     </StackPanel>
                                     <ui:SymbolIcon DockPanel.Dock="Left" Symbol="Database24" FontSize="22" Margin="0,2,14,0" VerticalAlignment="Top"
                                                    Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
                                     <StackPanel>
                                         <TextBlock Text="项目" FontWeight="SemiBold"/>
-                                        <TextBlock Text="直接启动先不加载，在这里选要跑的项目（可多选，都不勾 = 全部停掉）；地图和设备清单加载时从 RCS 库读（库连不上用快照）；切换和重新加载都会先停掉全部设备再重建"
+                                        <TextBlock Text="直接启动先不加载，在这里选要跑的项目（可多选，都不勾 = 全部停掉）；galaxis-2f 快照优先，正常加载和重新加载都不连库，只有快照缺失时才读一次生成；切换和重新加载都会先停掉全部设备再重建"
                                                    Margin="0,2,0,6" Style="{StaticResource Hint}" TextWrapping="Wrap"/>
                                         <TextBlock x:Name="ProjectStatusText" FontSize="12" TextWrapping="Wrap" Text="—"
                                                    FontFamily="Cascadia Mono, Microsoft YaHei UI" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
@@ -1797,7 +1803,7 @@
 
                                             <TextBlock Grid.Row="0" Grid.Column="0" Text="位置 / 模拟" Style="{StaticResource GroupLabel}"/>
                                             <WrapPanel Grid.Row="0" Grid.Column="1" Margin="0,0,0,2">
-                                                <ui:TextBox x:Name="GalaxisPositionBox" Width="110" Margin="0,0,6,6" PlaceholderText="x-y-z" ClearButtonEnabled="False"
+                                                <ui:TextBox x:Name="GalaxisPositionBox" Width="110" Margin="0,0,6,6" PlaceholderText="层-排-列" ClearButtonEnabled="False"
                                                             KeyDown="OnGalaxisPositionKeyDown"/>
                                                 <ui:Button Content="设为当前坐标" Icon="{ui:SymbolIcon Location24}" Margin="0,0,6,6" Click="OnGalaxisSetPositionClick"/>
                                                 <Border Style="{StaticResource VSep}"/>
@@ -1828,10 +1834,10 @@
                                                     <ComboBoxItem Tag="14" Content="14 Y+ 探货"/>
                                                     <ComboBoxItem Tag="20" Content="20 自恢复"/>
                                                 </ComboBox>
-                                                <ui:TextBox x:Name="GalaxisCmdTargetBox" Width="110" Margin="0,0,6,6" PlaceholderText="终点 x-y-z" ClearButtonEnabled="False"
+                                                <ui:TextBox x:Name="GalaxisCmdTargetBox" Width="110" Margin="0,0,6,6" PlaceholderText="终点 层-排-列" ClearButtonEnabled="False"
                                                             ToolTip="运动任务的终点；设置坐标 / 自恢复填的是起点坐标"/>
                                                 <ui:TextBox x:Name="GalaxisCmdDistanceBox" Width="100" Margin="0,0,6,6" PlaceholderText="距离 mm" ClearButtonEnabled="False"
-                                                            ToolTip="运动距离；不填按格数 × 1000 mm；自恢复填回退距离"/>
+                                                            ToolTip="行驶按每格耗时计时，距离用于毫米反馈。留空按格数 × 每格毫米数估算。自恢复填回退距离"/>
                                                 <ComboBox x:Name="GalaxisCmdNodeBox" Width="130" Margin="0,0,6,6" SelectedIndex="0" ToolTip="任务终点站点类型">
                                                     <ComboBoxItem Tag="0" Content="0 普通站点"/>
                                                     <ComboBoxItem Tag="1" Content="1 转弯板"/>

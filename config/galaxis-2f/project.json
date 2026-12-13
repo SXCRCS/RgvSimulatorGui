@@ -1,0 +1,45 @@
+{
+  "project": "galaxis-2f",
+  // 监听端点和数据库连接都从美光 RCS 的 appsettings.json 读取。
+  "rcsAppsettings": "D:/项目代码/美光用/sswcs_-rcs/RCS.Presentation.Rest/appsettings.json",
+  // 快照优先：正常加载和重新加载都不连库；只有 cells.csv / devices.json 缺失时，
+  // 才从 SSRCS_SXC_NEWTEST 读一次并生成新快照，避免反复读表影响 RCS 写入。
+  "database": {
+    "refresh": "missing",
+    // WCS_CELL：cell_Id 作为模拟器内部码值；cell_type=-1 的墙不进地图。
+    "cells": "select w.cell_code as cell, w.f_z as tier, w.f_x as bay, w.f_y as row, cast(w.cell_Id as int) as code, nullif(w.cell_code_wms, '') as device from WCS_CELL w with (nolock) where isnull(w.cell_type, 0) <> -1 order by w.f_z, w.f_x, w.f_y",
+    // WCS_DEVICE：车号 1001–1013；tcpNo 是 GALAXIS 报文里的 1 字节设备号。
+    "devices": "select cast(DeviceId as int) as id, 'wcs_device' as source, 'Shuttle' as type, device_driver as driver, device_name as name, case when isnull(devce_disable, 0) <> 0 then 1 else 0 end as disabled, json_modify(device_params, '$.server', 'Galaxis') as params from WCS_DEVICE with (nolock) where device_kind = 3 order by id"
+  },
+  "cells": "cells.csv",
+  "devices": "devices.json",
+  "behaviors": [
+    { "match": { "type": "Shuttle" }, "behavior": "GalaxisShuttle", "protocol": "galaxis-shuttle" }
+  ],
+  "params": {
+    "GalaxisShuttle": {
+      "stepMs": 1000,
+      "actionMs": 1500,
+      "heartbeatMs": 500,
+      "lostTimeoutMs": 3000,
+      "recoverToleranceMm": 100,
+      "mmPerCell": 1000
+    }
+  },
+  // 车的初始位置（层-列-排，键是 RCS 车号）；车上协议设备号见 devices.json 的 params.tcpNo
+  "start": {
+    "1001": "01-04-17",
+    "1002": "02-04-17",
+    "1003": "01-08-17",
+    "1004": "02-08-17",
+    "1005": "01-01-17",
+    "1006": "02-01-17",
+    "1007": "01-02-17",
+    "1008": "02-02-17",
+    "1009": "01-03-17",
+    "1010": "02-03-17",
+    "1011": "01-07-17",
+    "1012": "02-07-17",
+    "1013": "03-07-17"
+  }
+}

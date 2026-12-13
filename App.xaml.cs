@@ -40,7 +40,7 @@ namespace Kean.Tools.RgvSimulatorGui
             }
             var args = e.Args ?? Array.Empty<string>();
             // yzc 项目配置（货位地图、设备清单）加载时校验：编码重复、非共用码重复、初始位置不在图上、提升机车位缺层，有错就拒绝启动
-            // yzc 地图、设备清单启动时从 RCS 库只读取一次（--offline 只用快照），库连不上用快照
+            // yzc 地图、设备清单按项目配置读库或快照（--offline 强制只用快照），库连不上用快照
             bool offline = args.Any(a => string.Equals(a, "--offline", StringComparison.OrdinalIgnoreCase));
             // yzc 多个 --project 同时跑；--project 可以给 project.json 路径，也可以只写项目名（config 下的目录名，如 hefei）
             // 都没给时：--scenario（回放）只加载重庆；--control（自动化）照旧缺省重庆 + 合肥；直接启动先不加载，进界面再选
