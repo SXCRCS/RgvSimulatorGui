@@ -9,9 +9,9 @@ using Kean.Tools.RgvSimulatorGui.Protocol;
 namespace Kean.Tools.RgvSimulatorGui
 {
     /// <summary>
-    /// 项目（阶段 6）：几个项目同时跑，每个项目一个交互层（规则不跨项目）；地图、设备清单从 RCS 库读（启动时读一次，库连不上用快照）。
+    /// 项目（阶段 6）：几个项目同时跑，每个项目一个交互层（规则不跨项目）；地图、设备清单按项目配置读库或快照。
     /// 启动后按各项目的设备清单 + behaviors 自动建好车、提升机、输送线、被动设备并开监听；界面参数框只用来手工加一台 / 临时覆盖。
-    /// 直接启动先不加载，「选择项目」勾选要跑的（可多选，都不勾 = 全部停掉）；「重新加载」再读一次库。两者都先停掉全部设备再重建。
+    /// 直接启动先不加载，「选择项目」勾选要跑的（可多选，都不勾 = 全部停掉）；「重新加载」按各项目配置重读。两者都先停掉全部设备再重建。
     /// </summary>
     public partial class MainWindow
     {
@@ -59,7 +59,7 @@ namespace Kean.Tools.RgvSimulatorGui
                 await ChooseProjectsAsync();
                 return;
             }
-            if (!await ConfirmAsync("重新加载项目", $"重新{(Offline ? "读快照" : "从 RCS 库读")}地图和设备清单（{string.Join("、", Projects.Select(p => p.Name))}）。会先停掉全部设备，继续？", "重新加载"))
+            if (!await ConfirmAsync("重新加载项目", $"重新加载地图和设备清单（{string.Join("、", Projects.Select(p => p.Name))}）。快照优先的项目不会连 RCS 库；会先停掉全部设备，继续？", "重新加载"))
             {
                 return;
             }
@@ -380,38 +380,73 @@ namespace Kean.Tools.RgvSimulatorGui
                     await StartOpcGroupAsync(project, project.Name, port.Key, cars, passives, handshakes);
                 }
 
-                // GALAXIS 穿梭板：TCP 设备不走监听，车是客户端去连 RCS；初始坐标从地图货位取列-排-层
+                // GALAXIS 穿梭板：TCP 设备不走监听，车是客户端去连 RCS；初始坐标优先取 start（货位编码 层-列-排）
                 Cell galaxisCursor = null;
+                int galaxisProjectCount = 0;
+                var galaxisWireDevices = new HashSet<int>();
                 foreach (var device in devices.Where(d => d.Behavior == "GalaxisShuttle"))
                 {
                     if (!TryTcpEndpoint(project, device, out string rcsHost, out int rcsPort))
                     {
                         continue;
                     }
+                    // RCS 车号（devices.json 的 id）可以大于 255；GALAXIS 报文里的设备号只有 1 字节，
+                    // 用设备参数 tcpNo 指定车上设备号，和 RCS 侧 GalaxisTcpConnection 的映射保持一致。
+                    int wireDevice = ParamInt(device.Params, "tcpNo", device.Id);
+                    if (wireDevice is < 1 or > 255)
+                    {
+                        Log($"[{project.Name}] 车 {device.Id} 的 tcpNo={wireDevice} 超出 1–255，不建（GALAXIS 报文设备号只有 1 字节）");
+                        continue;
+                    }
+                    if (galaxisWireDevices.Contains(wireDevice))
+                    {
+                        Log($"[{project.Name}] 车 {device.Id} 的 tcpNo={wireDevice} 和前面的车重复，不建");
+                        continue;
+                    }
                     if (NextCell(project, device.Id, usedCells, ref galaxisCursor) is not { } cell)
                     {
                         continue;
                     }
+                    galaxisWireDevices.Add(wireDevice);
                     var parameters = project.ParamsOf("GalaxisShuttle");
                     int heartbeatMs = Math.Clamp(ParamInt(parameters, "heartbeatMs", 500), 100, 10000);
+                    int mmPerCell = Math.Clamp(ParamInt(parameters, "mmPerCell", 1000), 1, 60000);
+                    // 旧项目仅配置了速度，按一格的标称长度折算一次。
+                    int speed = Math.Clamp(ParamInt(parameters, "speedMmPerSec", 1000), 50, 10000);
+                    int defaultStep = parameters?["speedMmPerSec"] == null ? 1000 : (int)Math.Round(mmPerCell * 1000.0 / speed);
                     var car = new GalaxisShuttle(device.Id, Log)
                     {
-                        SpeedMmPerSec = Math.Clamp(ParamInt(parameters, "speedMmPerSec", 1000), 50, 10000),
-                        ActionMs = Math.Clamp(ParamInt(parameters, "actionMs", 1500), 0, 60000),
+                        StepMs = Math.Clamp(ParamInt(parameters, "stepMs", defaultStep), 10, 60000),
+                        ActionMs = Math.Clamp(ParamInt(parameters, "actionMs", ParamInt(parameters, "workMs", 1500)), 0, 60000),
                         AcceptHoldMs = Math.Max(2 * heartbeatMs, 600),
-                        MmPerCell = Math.Clamp(ParamInt(parameters, "mmPerCell", 1000), 1, 60000),
+                        MmPerCell = mmPerCell,
                         RecoverToleranceMm = Math.Clamp(ParamInt(parameters, "recoverToleranceMm", 100), 0, 60000)
                     };
-                    car.TrySetPosition($"{cell.Bay}-{cell.Row}-{cell.Tier}");
+                    car.TrySetPosition($"{cell.Tier}-{cell.Row}-{cell.Bay}");
                     var host = new TcpDeviceHost<GalaxisShuttle>(device.Id, TableOf(device) ?? ProtocolCatalog.Current.GalaxisShuttle,
-                        car, rcsHost, rcsPort, SimClock.Shared, Log, project.Name)
+                        car, rcsHost, rcsPort, SimClock.Shared, Log, project.Name, wireDevice)
                     {
                         HeartbeatMs = heartbeatMs,
                         LostTimeoutMs = Math.Clamp(ParamInt(parameters, "lostTimeoutMs", 3000), 500, 600000)
                     };
                     _galaxisHosts.Add(host);
                     _galaxisCars.Add(new GalaxisVm(host, Log) { Project = project.Name });
+                    if (galaxisProjectCount++ == 0)
+                    {
+                        GalaxisHostBox.Text = rcsHost;
+                        GalaxisPortBox.Text = rcsPort.ToString();
+                        GalaxisStartIdBox.Text = device.Id.ToString();
+                        GalaxisStepBox.Text = car.StepMs.ToString();
+                        GalaxisActionBox.Text = car.ActionMs.ToString();
+                        GalaxisBeatBox.Text = heartbeatMs.ToString();
+                        GalaxisLostBox.Text = host.LostTimeoutMs.ToString();
+                        GalaxisToleranceBox.Text = car.RecoverToleranceMm.ToString();
+                    }
                     host.Start();
+                }
+                if (galaxisProjectCount > 0)
+                {
+                    GalaxisCountBox.Text = galaxisProjectCount.ToString();
                 }
 
                 int built = _cars.Count + _hoists.Count + _conveyors.Count + _hfflCars.Count + _galaxisCars.Count + PassiveCount() + AllHandshakes().Count() - before;

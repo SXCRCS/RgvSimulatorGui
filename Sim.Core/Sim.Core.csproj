@@ -32,6 +32,7 @@
 	<ItemGroup>
 	  <!-- 界面、双向对拍测试工程、回放工具（进程内跑 Core 时）要用 internal 的类型 -->
 	  <InternalsVisibleTo Include="RgvSimulatorGui" />
+	  <InternalsVisibleTo Include="Galaxis.Tests" />
 	  <InternalsVisibleTo Include="SimFieldTests.CQ" />
 	  <InternalsVisibleTo Include="SimFieldTests.HF" />
 	</ItemGroup>

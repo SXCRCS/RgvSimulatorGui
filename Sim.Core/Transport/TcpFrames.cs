@@ -123,6 +123,9 @@ namespace Kean.Tools.RgvSimulatorGui.Transport
         public int Port { get; }
         public string Name { get; }
 
+        /// <summary>本机源地址；同一台模拟机跑多台 TCP 客户端时用于区分远端 IP（空 = 系统默认）</summary>
+        public IPAddress LocalAddress { get; set; }
+
         /// <summary>断开后多久重连</summary>
         public int ReconnectMs { get; set; } = 2000;
 
@@ -200,9 +203,15 @@ namespace Kean.Tools.RgvSimulatorGui.Transport
                     continue;
                 }
                 _state = "连接中";
-                var client = new TcpClient { NoDelay = true };
+                var client = LocalAddress == null
+                    ? new TcpClient { NoDelay = true }
+                    : new TcpClient(LocalAddress.AddressFamily) { NoDelay = true };
                 try
                 {
+                    if (LocalAddress != null)
+                    {
+                        client.Client.Bind(new IPEndPoint(LocalAddress, 0));
+                    }
                     using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
                     timeout.CancelAfter(3000);
                     await client.ConnectAsync(Host, Port, timeout.Token);

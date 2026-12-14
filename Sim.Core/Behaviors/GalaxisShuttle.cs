@@ -1,4 +1,5 @@
 using Kean.Tools.RgvSimulatorGui.Protocol;
+using Kean.Tools.RgvSimulatorGui.World;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -12,8 +13,8 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
     /// </summary>
     /// <remarks>
     /// 协议没写清、这里先按常理定的（联调时再核对，关键处有 yzc 注释）：
-    /// 1. 当前坐标：任务中保持起点，完成时更新为终点（协议原话）；条码值行驶中按进度实时变（属性 0 + x/y/z 三个字节）。
-    /// 2. x/y/z 对应地图的 列 / 排 / 层（和世仓车的「层-列-排」一样），交互层的货位文本按 层-列-排 写。
+    /// 1. 逻辑坐标在任务中保持起点，完成时更新为终点。每走满一格更新条码（属性 0 + x/y/z），未扫到码回 0。
+    /// 2. 车坐标沿用旧四向车口径：x = 排、y = 列、z = 层，显示为「层-排-列」；交互层货位码仍按地图的「层-列-排」。
     /// 3. 执行中又来新任务（急停除外）：原地停下，新任务号回 3。
     /// 4. 急停 9：停车、置急停位、小车状态 4（管制静止），急停这条回 0；下一条非急停任务清掉急停。
     /// 5. 探货 11–14：做一个动作时间后回 0；界面“下次探货失败”时回 3。
@@ -52,7 +53,7 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
             "curX", "curY", "curZ", "electric", "palletStatus", "hasRack", "carStatus", "reserveStatus", "componentType", "usage"
         };
 
-        private enum Phase { Idle, Accept, Turn, Move, Action, Recover }
+        private enum Phase { Idle, Accept, Turn, Move, Action, Recover, Protect }
 
         private readonly Action<string> _log;
         private readonly HashSet<string> _errors = new(StringComparer.Ordinal);
@@ -60,8 +61,9 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
         private Job _task, _faultedTask;
         private long _faultMm;
         private double _phaseMs, _phaseTotalMs, _chargeMs, _drainMm;
-        private int _actualZ;
+        private (int X, int Y, int Z) _cell;
         private bool _recoverScanFail;
+        private long _rollbackMm;
 
         private sealed class Job
         {
@@ -69,6 +71,9 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
             public bool HasRack;
             public int FromX, FromY, FromZ, ToX, ToY, ToZ;
             public long DistanceMm;
+            public int Cells => Math.Abs(ToX - FromX) + Math.Abs(ToY - FromY);
+            public (int X, int Y, int Z) CellAt(int step) =>
+                (FromX + Math.Sign(ToX - FromX) * step, FromY + Math.Sign(ToY - FromY) * step, FromZ);
             public string Summary;
         }
 
@@ -86,8 +91,8 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
 
         // ===== 参数（界面可改）=====
 
-        /// <summary>行驶速度 mm/s（运动耗时 = 距离 / 速度）</summary>
-        public int SpeedMmPerSec { get; set; } = 1000;
+        /// <summary>和重庆车一样按格计时。任务距离只用于毫米反馈和耗电。</summary>
+        public int StepMs { get; set; } = 1000;
 
         /// <summary>顶升、放下、换向、探货的耗时</summary>
         public int ActionMs { get; set; } = 1500;
@@ -103,8 +108,9 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
 
         // ===== 反馈状态 =====
 
-        /// <summary>当前逻辑坐标（上报的）；z 是上报层，随提升机换层时实际层另记（RCS 发“设置坐标”才改上报）</summary>
+        /// <summary>当前逻辑坐标（上报的），与行驶中或搭载提升机时的实际格分开。</summary>
         public int X, Y, Z;
+        public (int X, int Y, int Z) ActualCell => _cell;
         public int TaskNo, TaskType, TaskResult;
         public long Distance;               // 当前任务已行驶 mm
         public int CarStatus = StatusReady;
@@ -114,8 +120,8 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
         public bool Cargo;                  // 货格模式：车上实际载货；旧模式保留手工模拟值
         // 不使用静态全局仓库，也不隐式接入现场。只有启用联动的同组仿真车共享货格。
         public GalaxisShelfStock ShelfStock { get; init; }
-        public bool HasOverhead => Cargo || (PalletStatus == 0 && ShelfStock?.Has(CurrentCell()) == true);
-        private bool CanEditShelf => !IsBusy && DriveDirection == 0 && PalletStatus == 0 && !Cargo && _actualZ == Z;
+        public bool HasOverhead => Cargo || (PalletStatus == 0 && ShelfStock?.Has(_cell) == true);
+        private bool CanEditShelf => !IsBusy && DriveDirection == 0 && PalletStatus == 0 && !Cargo && _cell.Z == Z;
         public int Battery = 90;
         public bool Charging;
         public int ComponentType;
@@ -141,20 +147,26 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
 
         public string ErrorText => _errors.Count == 0 ? "—" : string.Join("、", ErrorBits.Where(e => _errors.Contains(e.Name)).Select(e => e.Text));
 
-        public string Position => $"{X}-{Y}-{Z}";
+        /// <summary>当前显示位置「层-排-列」；行驶中跟随条码格逐格推进，协议逻辑坐标仍按厂家口径保持起点</summary>
+        public string Position => CarText(_cell.Z, _cell.X, _cell.Y);
 
-        /// <summary>交互层、小地图用的「层-列-排」（x = 列，y = 排，z = 层）</summary>
-        public string CellCode => CellText(_actualZ, X, Y);
+        /// <summary>交互层、小地图用的当前货位码「层-列-排」</summary>
+        public string CellCode => CellText(_cell.Z, _cell.Y, _cell.X);
 
-        public long Barcode { get { var (x, y, z) = CurrentCell(); return (long)x << 16 | (long)y << 8 | (long)z; } }
+        /// <summary>反馈帧 curX / curY / curZ 对应的逻辑货位码（厂家口径：任务中保持起点）</summary>
+        public string ReportedCellCode => CellText(Z, Y, X);
+
+        public long Barcode => _errors.Contains("Err_Dingwei") || _errors.Contains("Err_HDingwei") || _errors.Contains("err_scan")
+            ? 0L : (long)_cell.X << 16 | (long)_cell.Y << 8 | (long)_cell.Z;
 
         public string StateText => _phase switch
         {
             Phase.Accept => $"接收 {TypeText(TaskType)}",
             Phase.Turn => "换向中",
-            Phase.Move => $"{TypeText(TaskType)} {Distance}/{_task?.DistanceMm} mm",
+            Phase.Move => $"{TypeText(TaskType)} {Math.Abs(_cell.X - X) + Math.Abs(_cell.Y - Y)}/{_task.Cells} 格",
             Phase.Action => TypeText(TaskType),
-            Phase.Recover => $"自恢复回退 {Distance}/{_task?.DistanceMm} mm",
+            Phase.Recover => $"自恢复回退 {Distance}/{_rollbackMm} mm",
+            Phase.Protect => "自恢复保护前行",
             _ => CarStatus switch
             {
                 StatusCharging => "充电中",
@@ -172,19 +184,26 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
 
         public string ResultText => TaskNo == 0 ? "—" : ResultName(TaskResult);
 
-        /// <summary>手工改当前坐标（「x-y-z」）</summary>
+        /// <summary>手工改当前车坐标（「层-排-列」）</summary>
         public bool TrySetPosition(string text)
         {
             if (ShelfStock != null && !CanEditShelf) return false;
             var parts = (text ?? "").Split(new[] { '-', ',', ' ', '/' }, StringSplitOptions.RemoveEmptyEntries);
-            if (parts.Length != 3 || !byte.TryParse(parts[0], out var x) || !byte.TryParse(parts[1], out var y) || !byte.TryParse(parts[2], out var z))
+            if (parts.Length != 3
+                || !byte.TryParse(parts[0], out var tier)
+                || !byte.TryParse(parts[1], out var row)
+                || !byte.TryParse(parts[2], out var bay))
             {
                 return false;
             }
-            X = x;
-            Y = y;
-            Z = _actualZ = z;
+            SetPosition(row, bay, tier);
             return true;
+        }
+
+        private void SetPosition(int x, int y, int z)
+        {
+            _cell = (x, y, z);
+            (X, Y, Z) = _cell;
         }
 
         // ===== 收任务 =====
@@ -201,7 +220,7 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
                 HasRack = f.Int("hasRack") != 0,
                 EndNodeType = (int)f.Int("taskEndNodeType")
             };
-            task.Summary = $"#{task.No} {TypeText(task.Type)} {task.FromX}-{task.FromY}-{task.FromZ}→{task.ToX}-{task.ToY}-{task.ToZ}"
+            task.Summary = $"#{task.No} {TypeText(task.Type)} {CarText(task.FromZ, task.FromX, task.FromY)}→{CarText(task.ToZ, task.ToX, task.ToY)}"
                 + (task.DistanceMm > 0 ? $" {task.DistanceMm}mm" : "") + (task.EndNodeType != 0 ? $" 终点{NodeTypeText(task.EndNodeType)}" : "");
             if (task.No == 0 && task.Type == 0)
             {
@@ -290,7 +309,7 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
             // yzc 方向由 RCS 给，车只核对起终点和方向是否一致（同层、另一轴不变、沿给定方向）
             if (task.ToZ != task.FromZ || !otherSame || Math.Sign(delta) != sign)
             {
-                problem = $"方向 {TypeText(task.Type)} 和起点 {task.FromX}-{task.FromY}-{task.FromZ}、终点 {task.ToX}-{task.ToY}-{task.ToZ} 对不上";
+                problem = $"方向 {TypeText(task.Type)} 和起点 {CarText(task.FromZ, task.FromX, task.FromY)}、终点 {CarText(task.ToZ, task.ToX, task.ToY)} 对不上";
                 return false;
             }
             if (ShelfStock != null && (task.HasRack != Cargo || PalletStatus != (Cargo ? 1 : 0)))
@@ -298,14 +317,14 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
                 problem = "普通货格演练：下发载荷、托板与实际载货不一致";
                 return false;
             }
-            if (task.FromX != X || task.FromY != Y || task.FromZ != Z)
+            if ((task.FromX, task.FromY, task.FromZ) != _cell)
             {
                 if (StrictStart || ShelfStock != null)
                 {
-                    problem = $"起点 {task.FromX}-{task.FromY}-{task.FromZ} 不是车当前坐标 {Position}";
+                    problem = $"起点 {CarText(task.FromZ, task.FromX, task.FromY)} 不是车当前坐标 {Position}";
                     return false;
                 }
-                Warn($"起点 {task.FromX}-{task.FromY}-{task.FromZ} 不是当前坐标 {Position}，按 RCS 给的起点出发");
+                Warn($"起点 {CarText(task.FromZ, task.FromX, task.FromY)} 不是当前坐标 {Position}，按 RCS 给的起点出发");
             }
             return true;
         }
@@ -317,13 +336,22 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
             TaskType = task.Type;
             TaskResult = ResultAccepted;
             Distance = 0;
+            DriveDirection = 0;
             CarStatus = StatusTask;
-            if (IsMove(task.Type) && Charging)
+            if (IsMove(task.Type))
             {
-                Charging = false;
-                _log($"穿梭板{DeviceId} 收到运动任务，停止充电");
+                SetPosition(task.FromX, task.FromY, task.FromZ);
+                if (task.DistanceMm <= 0)
+                {
+                    task.DistanceMm = task.Cells * (long)Math.Max(1, MmPerCell);
+                }
+                if (Charging)
+                {
+                    Charging = false;
+                    _log($"穿梭板{DeviceId} 收到运动任务，停止充电");
+                }
             }
-            Enter(Phase.Accept, AcceptHoldMs);
+            Enter(Phase.Accept);
         }
 
         private void Reject(Job task, int result, string why = null)
@@ -348,7 +376,7 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
             Warn("急停");
         }
 
-        /// <summary>原地停下（坐标留在起点，已走的距离保留）</summary>
+        /// <summary>原地停下，保留最后经过的格、已走距离和协议起点。</summary>
         private void StopInPlace()
         {
             _phase = Phase.Idle;
@@ -373,71 +401,107 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
                     Battery = Math.Min(100, Battery + 1);
                 }
             }
-            if (_phase == Phase.Idle)
+            // 同一拍可能跨过接收、换向和多个格，余下的时间交给下一阶段。
+            while (_phase != Phase.Idle)
             {
-                return;
-            }
-            _phaseMs += ms;
-            switch (_phase)
-            {
-                case Phase.Accept:
-                    if (_phaseMs >= _phaseTotalMs)
+                double duration = DurationMs();
+                if (_phaseTotalMs > 0 && duration != _phaseTotalMs)
+                {
+                    // 运行中调每格耗时或倍率，保留已经走完的格和当前格内进度。
+                    _phaseMs *= duration / _phaseTotalMs;
+                }
+                _phaseTotalMs = duration;
+                double used = Math.Min(ms, Math.Max(0, duration - _phaseMs));
+                if (_phase == Phase.Move && LocateFaultNext)
+                {
+                    // 卡顿时也在 60% 处停下，若途中才点故障且已过该位置，就原地停。
+                    used = Math.Min(used, Math.Max(0, duration * 0.6 - _phaseMs));
+                }
+                _phaseMs += used;
+                ms -= used;
+                if (_phase is Phase.Move or Phase.Recover or Phase.Protect)
+                {
+                    Drive();
+                    if (_phase == Phase.Idle)
                     {
-                        Begin();
+                        return;
                     }
-                    break;
-                case Phase.Turn:
-                    if (_phaseMs >= _phaseTotalMs)
-                    {
+                }
+                if (_phaseMs < duration)
+                {
+                    return;
+                }
+                switch (_phase)
+                {
+                    case Phase.Accept:
+                        Begin();
+                        break;
+                    case Phase.Turn:
                         Axis = TargetAxis(_task.Type);
                         _log($"穿梭板{DeviceId} 换向完成：{AxisText(Axis)}");
                         StartMove();
-                    }
-                    break;
-                case Phase.Move:
-                case Phase.Recover:
-                    Drive(ms);
-                    break;
-                case Phase.Action:
-                    if (_phaseMs >= _phaseTotalMs)
-                    {
+                        break;
+                    case Phase.Action:
                         FinishAction();
-                    }
-                    break;
+                        break;
+                    case Phase.Move:
+                        (X, Y, Z) = _cell;
+                        if (_task.EndNodeType == 5)
+                        {
+                            Charging = true;
+                            _chargeMs = 0;
+                            _log($"穿梭板{DeviceId} 到充电桩 {Position}，开始充电");
+                        }
+                        Complete(ResultDone);
+                        break;
+                    case Phase.Recover:
+                    case Phase.Protect:
+                        FinishRecovery();
+                        break;
+                }
             }
         }
 
-        /// <summary>接收保持完了：按类型开始做</summary>
+        private double DurationMs()
+        {
+            int step = Math.Max(1, SimClock.Scale(StepMs));
+            return _phase switch
+            {
+                Phase.Accept => AcceptHoldMs, // 两个心跳按真实时间保持
+                Phase.Turn or Phase.Action => SimClock.Scale(ActionMs),
+                Phase.Move => _task.Cells * (double)step,
+                // 恢复按原任务的格距半速行驶，手工注入的定位异常没有原任务，使用标称格距。
+                Phase.Recover => 2.0 * step * _rollbackMm / RecoveryCellMm,
+                Phase.Protect => 2.0 * step * (_task.DistanceMm / 2) / RecoveryCellMm,
+                _ => 0
+            };
+        }
+
+        private double RecoveryCellMm => _faultedTask == null ? Math.Max(1, MmPerCell)
+            : (double)_faultedTask.DistanceMm / _faultedTask.Cells;
+
         private void Begin()
         {
             switch (_task.Type)
             {
                 case MoveXMinus or MoveXPlus or MoveYMinus or MoveYPlus:
-                    X = _task.FromX;
-                    Y = _task.FromY;
-                    Z = _actualZ = _task.FromZ;
                     if (Axis != TargetAxis(_task.Type))
                     {
-                        Enter(Phase.Turn, ActionMs);
+                        Enter(Phase.Turn);
                         return;
                     }
                     StartMove();
                     break;
                 case RecoverTask:
-                    DriveDirection = Opposite(_faultedTask?.Type ?? MoveXMinus);
+                    DriveDirection = Opposite(_faultedTask?.Type ?? (Axis == AxisY ? MoveYMinus : MoveXMinus));
                     _recoverScanFail = RecoverScanFailNext;
                     RecoverScanFailNext = false;
-                    Raised?.Invoke("leave", CellCode);
-                    double recoverSpeed = Math.Max(1, SpeedMmPerSec / 2.0);
-                    double baseMs = _task.DistanceMm * 1000.0 / recoverSpeed;
-                    double toleranceMs = _recoverScanFail ? RecoverToleranceMm * 1000.0 / recoverSpeed : 0;
-                    Enter(Phase.Recover, baseMs + toleranceMs);
+                    _rollbackMm = _task.DistanceMm + (_recoverScanFail ? RecoverToleranceMm : 0);
+                    Enter(Phase.Recover);
                     break;
                 case SetCoordTask:
-                    // yzc 设置坐标（换层后）：坐标改成任务的起点（协议：起始坐标 = 当前层提升机坐标，后面都填 0）
-                    X = _task.FromX;
-                    Y = _task.FromY;
-                    Z = _actualZ = _task.FromZ;
+                    // 换层后，任务 7 的起点是当前层提升机坐标。
+                    SetPosition(_task.FromX, _task.FromY, _task.FromZ);
                     _log($"穿梭板{DeviceId} 坐标设为 {Position}");
                     Complete(ResultDone);
                     break;
@@ -445,111 +509,95 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
                     Complete(ResultDone);
                     break;
                 default:
-                    Enter(Phase.Action, ActionMs);
+                    Enter(Phase.Action);
                     break;
             }
         }
 
         private void StartMove()
         {
-            int cells = Math.Abs(_task.Type is MoveXMinus or MoveXPlus ? _task.ToX - _task.FromX : _task.ToY - _task.FromY);
-            if (_task.DistanceMm <= 0)
-            {
-                _task.DistanceMm = (long)cells * MmPerCell;
-            }
             DriveDirection = _task.Type;
-            Raised?.Invoke("leave", CellCode);
-            Enter(Phase.Move, _task.DistanceMm * 1000.0 / Math.Max(1, SpeedMmPerSec));
+            Enter(Phase.Move);
         }
 
-        private void Drive(double ms)
+        private void Drive()
         {
             double fraction = _phaseTotalMs <= 0 ? 1 : Math.Min(1, _phaseMs / _phaseTotalMs);
             long before = Distance;
-            Distance = (long)Math.Round(_task.DistanceMm * fraction);
-            _drainMm += Distance - before;
-            while (_drainMm >= 20000)
+            if (_phase == Phase.Move)
             {
-                // 每走 20 米掉 1% 电
-                _drainMm -= 20000;
-                Battery = Math.Max(1, Battery - 1);
-            }
-            if (_phase == Phase.Move && LocateFaultNext && fraction >= 0.6)
-            {
-                // yzc 注入的定位异常：停在 60% 处，置定位异常位，回 4 申请自恢复（坐标仍是起点）
-                LocateFaultNext = false;
-                _faultedTask = _task;
-                _faultMm = Distance;
-                _errors.Add(_task.Type is MoveXMinus or MoveXPlus ? "Err_Dingwei" : "Err_HDingwei");
-                _phase = Phase.Idle;
-                DriveDirection = 0;
-                CarStatus = StatusFault;
-                TaskResult = ResultRecoverRequest;
-                Warn($"任务 #{_task.No} 走到 {Distance} mm 定位异常，回 4 申请自恢复");
-                return;
-            }
-            if (fraction < 1)
-            {
-                return;
-            }
-            if (_phase == Phase.Recover)
-            {
-                if (_recoverScanFail)
+                Distance = (long)Math.Round(_task.DistanceMm * fraction);
+                // 直接用耗时整除每格时长，避免毫米取整或浮点误差让条码提前/延后跳格。
+                int steps = (int)(_phaseMs / (_phaseTotalMs / _task.Cells));
+                AdvancePathEvents(_task.CellAt(steps));
+                if (LocateFaultNext && _phaseMs >= _phaseTotalMs * 0.6)
                 {
-                    ProtectRecover();
-                    return;
+                    LocateFaultNext = false;
+                    _faultedTask = _task;
+                    _faultMm = Distance;
+                    _errors.Add(Axis == AxisX ? "Err_Dingwei" : "Err_HDingwei");
+                    StopInPlace();
+                    CarStatus = StatusFault;
+                    TaskResult = ResultRecoverRequest;
+                    Warn($"任务 #{_task.No} 走到 {Distance} mm 定位异常，回 4 申请自恢复");
                 }
-                // yzc 自恢复：回退扫到码，坐标更新为 20 的起点（全 0 用出事那条任务的起点），清定位异常
-                bool given = _task.FromX != 0 || _task.FromY != 0 || _task.FromZ != 0;
-                X = given ? _task.FromX : _faultedTask?.FromX ?? X;
-                Y = given ? _task.FromY : _faultedTask?.FromY ?? Y;
-                Z = _actualZ = given ? _task.FromZ : _faultedTask?.FromZ ?? Z;
-                _errors.Remove("Err_Dingwei");
-                _errors.Remove("Err_HDingwei");
-                _faultedTask = null;
-                _faultMm = 0;
-                _log($"穿梭板{DeviceId} 自恢复完成，扫到码，坐标 {Position}");
-                Raised?.Invoke("arrive", CellCode);
-                Complete(ResultDone);
-                return;
             }
-            X = _task.ToX;
-            Y = _task.ToY;
-            Z = _actualZ = _task.ToZ;
-            Raised?.Invoke("arrive", CellCode);
-            if (_task.EndNodeType == 5)
+            else
             {
-                Charging = true;
-                _chargeMs = 0;
-                _log($"穿梭板{DeviceId} 到充电桩 {Position}，开始充电");
+                Distance = _phase == Phase.Recover ? (long)Math.Round(_rollbackMm * fraction)
+                    : _rollbackMm - (long)Math.Round((_task.DistanceMm / 2) * fraction);
+                if (_faultedTask != null)
+                {
+                    double cells = Math.Max(0, _faultMm - Distance) / RecoveryCellMm;
+                    int current = Math.Abs(_cell.X - _faultedTask.FromX) + Math.Abs(_cell.Y - _faultedTask.FromY);
+                    int steps = _phase == Phase.Recover ? Math.Min(current, (int)Math.Ceiling(cells))
+                        : Math.Max(current, (int)Math.Floor(cells));
+                    AdvancePathEvents(_faultedTask.CellAt(steps));
+                }
             }
-            Complete(ResultDone);
+            _drainMm += Math.Abs(Distance - before);
+            if (_drainMm >= 20000)
+            {
+                Battery = Math.Max(1, Battery - (int)(_drainMm / 20000));
+                _drainMm %= 20000;
+            }
         }
 
-        /// <summary>自恢复保护分支：超过回退距离 + 容差没扫到码，向前走一半距离到安全位置，置扫码失败报警等 PES 处理</summary>
-        private void ProtectRecover()
+        private void FinishRecovery()
         {
-            long rollbackMm = _task.DistanceMm;
-            long halfMm = Math.Max(0, rollbackMm / 2);
-            if (_faultedTask != null)
+            if (_phase == Phase.Recover && _recoverScanFail)
             {
-                bool alongX = _faultedTask.Type is MoveXMinus or MoveXPlus;
-                int sign = _faultedTask.Type is MoveXPlus or MoveYPlus ? 1 : -1;
-                long safeMm = Math.Max(0, _faultMm - halfMm);
-                int safeCells = (int)Math.Round(safeMm / (double)Math.Max(1, MmPerCell));
-                X = _faultedTask.FromX + (alongX ? sign * safeCells : 0);
-                Y = _faultedTask.FromY + (alongX ? 0 : sign * safeCells);
-                Z = _actualZ = _faultedTask.FromZ;
+                // 超过容差仍未扫码，切回原方向，前行下发距离的一半再报警。
+                DriveDirection = Opposite(DriveDirection);
+                Enter(Phase.Protect);
+                return;
             }
-            // yzc 扫码失败：定位异常保留，再加扫码失败位，等 PES 再恢复任务
-            _errors.Add("err_scan");
-            CarStatus = StatusFault;
-            TaskResult = ResultError;
-            Distance = rollbackMm;
-            _phase = Phase.Idle;
-            DriveDirection = 0;
-            _recoverScanFail = false;
-            Warn($"任务 #{_task.No} 自恢复回退 {rollbackMm}mm（容差 {RecoverToleranceMm}mm）仍未扫到码，向前走 {halfMm}mm 到安全位置 {Position}，置扫码失败报警，等 PES 处理");
+            if (_phase == Phase.Protect)
+            {
+                _faultMm = Math.Max(0, _faultMm - Distance);
+                _errors.Add("err_scan");
+                StopInPlace();
+                CarStatus = StatusFault;
+                TaskResult = ResultError;
+                Warn($"任务 #{_task.No} 回退 {_rollbackMm} mm 未扫到码，前行 {_task.DistanceMm / 2} mm 到 {Position}，置扫码失败报警");
+                return;
+            }
+            bool given = _task.FromX != 0 || _task.FromY != 0 || _task.FromZ != 0;
+            var target = given ? (_task.FromX, _task.FromY, _task.FromZ) : _faultedTask?.CellAt(0) ?? (X, Y, Z);
+            if (_cell != target)
+            {
+                Raised?.Invoke("leave", CellCode);
+                _cell = target;
+                Raised?.Invoke("arrive", CellCode);
+            }
+            (X, Y, Z) = _cell;
+            _errors.Remove("Err_Dingwei");
+            _errors.Remove("Err_HDingwei");
+            _errors.Remove("err_scan");
+            _faultedTask = null;
+            _faultMm = 0;
+            _log($"穿梭板{DeviceId} 自恢复完成，扫到码，坐标 {Position}");
+            Complete(ResultDone);
         }
 
         private void FinishAction()
@@ -592,7 +640,7 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
             bool endGiven = _task.ToX != 0 || _task.ToY != 0 || _task.ToZ != 0;
             bool lift = _task.Type == LiftTask;
             // 兼容已有手工面板原地命令的全零坐标；给定地址时必须是本车当前格。
-            if (_actualZ != Z || _task.DistanceMm != 0 || (startGiven && cell != (_task.FromX, _task.FromY, _task.FromZ))
+            if (_cell.Z != Z || _task.DistanceMm != 0 || (startGiven && cell != (_task.FromX, _task.FromY, _task.FromZ))
                 || (endGiven && cell != (_task.ToX, _task.ToY, _task.ToZ)) || _task.HasRack != !lift
                 || (lift ? PalletStatus != 0 || Cargo : PalletStatus != 1))
             {
@@ -633,24 +681,22 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
             _log($"穿梭板{DeviceId} 任务 #{_task.No} {TypeText(_task.Type)} 完成，回 {result}");
         }
 
-        private void Enter(Phase phase, double ms)
+        private void Enter(Phase phase)
         {
             _phase = phase;
-            _phaseMs = 0;
-            _phaseTotalMs = ms;
+            _phaseMs = _phaseTotalMs = 0;
         }
 
-        /// <summary>行驶中实时的格子（按进度插值），没在走就是当前坐标</summary>
-        private (int X, int Y, int Z) CurrentCell()
+        /// <summary>单拍跨多格也逐格更新实际位置，在每个到达事件中都能读到那一格。</summary>
+        private void AdvancePathEvents((int X, int Y, int Z) target)
         {
-            if (_phase != Phase.Move || _task == null || _task.DistanceMm <= 0)
+            while (_cell != target)
             {
-                return (X, Y, Z);
+                string from = CellCode;
+                _cell = (_cell.X + Math.Sign(target.X - _cell.X), _cell.Y + Math.Sign(target.Y - _cell.Y), target.Z);
+                Raised?.Invoke("leave", from);
+                Raised?.Invoke("arrive", CellCode);
             }
-            double fraction = Math.Min(1, (double)Distance / _task.DistanceMm);
-            int x = _task.FromX + (int)Math.Round((_task.ToX - _task.FromX) * fraction);
-            int y = _task.FromY + (int)Math.Round((_task.ToY - _task.FromY) * fraction);
-            return (x, y, _task.FromZ);
         }
 
         // ===== 反馈 =====
@@ -766,9 +812,9 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
             }
             switch (field)
             {
-                case "curX": X = (int)value; break;
-                case "curY": Y = (int)value; break;
-                case "curZ": Z = _actualZ = (int)value; break;
+                case "curX": X = _cell.X = (int)value; break;
+                case "curY": Y = _cell.Y = (int)value; break;
+                case "curZ": Z = _cell.Z = (int)value; break;
                 case "electric": Battery = (int)Math.Clamp(value, 0, 100); break;
                 case "palletStatus": PalletStatus = (int)value; break;
                 case "hasRack": Cargo = value == 0; break;
@@ -786,8 +832,8 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
         public object Get(string name) => name switch
         {
             "cell" => CellCode,
-            "reported" => CellText(Z, X, Y),
-            "tier" => _actualZ,
+            "reported" => ReportedCellCode,
+            "tier" => _cell.Z,
             "busy" => IsBusy,
             "pallet" => Cargo,
             _ => null
@@ -799,7 +845,7 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
             {
                 case "carry":
                     // yzc 随提升机换层：只改实际层，上报的 z 不变，等 RCS 发“设置坐标 7”
-                    _actualZ = Convert.ToInt32(args[0]);
+                    _cell.Z = Convert.ToInt32(args[0]);
                     break;
                 case "abort":
                     Abort();
@@ -824,6 +870,9 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
         private static int Opposite(int type) => type switch { MoveXMinus => MoveXPlus, MoveXPlus => MoveXMinus, MoveYMinus => MoveYPlus, MoveYPlus => MoveYMinus, _ => 0 };
 
         internal static string CellText(int tier, int bay, int row) => $"{tier:D2}-{bay:D2}-{row:D2}";
+
+        /// <summary>车坐标文本「层-排-列」：旧四向车项目统一样式</summary>
+        internal static string CarText(int tier, int row, int bay) => $"{tier:D2}-{row:D2}-{bay:D2}";
 
         public static string AxisText(int axis) => axis switch { AxisX => "主轨 X 向", AxisY => "子轨 Y 向", _ => $"0x{axis:x2}" };
 

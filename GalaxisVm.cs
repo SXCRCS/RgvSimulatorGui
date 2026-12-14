@@ -52,8 +52,10 @@ namespace Kean.Tools.RgvSimulatorGui
 
         public long Distance => Car.Distance;
 
-        /// <summary>条码值按 x-y-z 显示（属性字节为 0）</summary>
-        public string BarcodeText => Car.Barcode == 0 ? "0" : $"{Car.Barcode >> 16 & 0xFF}-{Car.Barcode >> 8 & 0xFF}-{Car.Barcode & 0xFF}";
+        /// <summary>与条码使用相同的层-排-列顺序，便于对照任务起点和实际位置。</summary>
+        public string ReportedPosition => Host.Read(c => GalaxisShuttle.CarText(c.Z, c.X, c.Y));
+
+        public string BarcodeText => Host.Read(c => c.Barcode == 0 ? "0" : c.Position);
 
         public string PalletText => Car.PalletStatus switch { 0 => "降", 1 => "升", 2 => "异常", var v => v.ToString() };
 
@@ -69,10 +71,10 @@ namespace Kean.Tools.RgvSimulatorGui
 
         public string LastWrite => Car.LastWrite;
 
-        /// <summary>小地图 / 交互层用的「层-列-排」</summary>
+        /// <summary>小地图 / 交互层用的货位码「层-列-排」</summary>
         public string CellCode => Car.CellCode;
 
-        /// <summary>当前坐标「x-y-z」，可直接改</summary>
+        /// <summary>当前车坐标「层-排-列」，可直接改</summary>
         public string Position
         {
             get => Car.Position;
@@ -90,7 +92,7 @@ namespace Kean.Tools.RgvSimulatorGui
                 }
                 if (!Host.Read(c => c.TrySetPosition(value)))
                 {
-                    _log($"穿梭板{Device}：坐标要填「x-y-z」（各 0–255），例如 3-1-1，这次没改");
+                    _log($"穿梭板{Device}：坐标要填「层-排-列」（各 0–255），例如 01-03-01，这次没改");
                     Raise(nameof(Position));
                     return;
                 }
@@ -208,6 +210,7 @@ namespace Kean.Tools.RgvSimulatorGui
             Notify(nameof(TaskText), TaskText);
             Notify(nameof(ResultText), ResultText);
             Notify(nameof(Distance), Distance);
+            Notify(nameof(ReportedPosition), ReportedPosition);
             Notify(nameof(BarcodeText), BarcodeText);
             Notify(nameof(PalletText), PalletText);
             Notify(nameof(AxisText), AxisText);

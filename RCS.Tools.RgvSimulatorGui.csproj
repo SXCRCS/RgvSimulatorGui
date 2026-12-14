@@ -12,6 +12,7 @@
 	<ItemGroup>
 	  <!-- 核心类库在子目录 Sim.Core 里，单独成工程，这里不重复编译 -->
 	  <Compile Remove="Sim.Core\**" />
+	  <Compile Remove="tests\**" />
 	  <None Remove="Sim.Core\**" />
 	  <EmbeddedResource Remove="Sim.Core\**" />
 	  <Page Remove="Sim.Core\**" />

@@ -58,6 +58,10 @@ namespace Kean.Tools.RgvSimulatorGui
             GalaxisStopBtn.IsEnabled = _galaxisHosts.Count > 0;
             GalaxisOpsPanel.IsEnabled = SelectedGalaxis != null;
             GalaxisEmptyHint.Visibility = _galaxisCars.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            if (SelectedGalaxis is GalaxisVm vm && !GalaxisPositionBox.IsKeyboardFocusWithin)
+            {
+                GalaxisPositionBox.Text = vm.Position;
+            }
             RefreshGalaxisOpsTitle();
         }
 
@@ -115,7 +119,7 @@ namespace Kean.Tools.RgvSimulatorGui
             }
             StopGalaxis();
             int port = Math.Clamp(ParseInt(GalaxisPortBox.Text, 6100), 1, 65535);
-            int startId = Math.Clamp(ParseInt(GalaxisStartIdBox.Text, 1), 1, 255);
+            int startId = Math.Clamp(ParseInt(GalaxisStartIdBox.Text, 1), 1, 999999);
             int count = Math.Clamp(ParseInt(GalaxisCountBox.Text, 3), 1, 50);
             if (rcsHost.Length == 0)
             {
@@ -133,22 +137,23 @@ namespace Kean.Tools.RgvSimulatorGui
                 StartTestRcs(port);
             }
             var positions = (GalaxisPositionsBox.Text ?? "").Split(new[] { ',', '，', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            if (startId > 255)
+            {
+                Log($"穿梭板：RCS 车号从 {startId} 起，车上协议设备号从 1 开始分配（报文里只有 1 个字节）");
+            }
             for (int i = 0; i < count; i++)
             {
                 int device = startId + i;
-                if (device > 255)
-                {
-                    Log("穿梭板：设备号超过 255（报文里只有 1 个字节），后面的不建");
-                    break;
-                }
+                int protocolDevice = device <= 255 ? device : i + 1;
                 var car = new GalaxisShuttle(device, Log) { ShelfStock = shelf };
-                string position = i < positions.Length ? positions[i] : $"{1 + 2 * i}-1-1";
+                string position = i < positions.Length ? positions[i] : $"1-1-{i + 1}";
                 if (!car.TrySetPosition(position))
                 {
-                    Log($"穿梭板{device}：初始坐标「{position}」不是 x-y-z，用 1-1-1");
+                    Log($"穿梭板{device}：初始坐标「{position}」不是层-排-列，用 01-01-01");
                     car.TrySetPosition("1-1-1");
                 }
-                var host = new TcpDeviceHost<GalaxisShuttle>(device, _galaxisTable, car, rcsHost, port, SimClock.Shared, Log);
+                var host = new TcpDeviceHost<GalaxisShuttle>(device, _galaxisTable, car, rcsHost, port, SimClock.Shared, Log,
+                    protocolDevice: protocolDevice);
                 _galaxisHosts.Add(host);
                 _galaxisCars.Add(new GalaxisVm(host, Log) { Project = "（手工）" });
             }
@@ -251,21 +256,23 @@ namespace Kean.Tools.RgvSimulatorGui
             }
         }
 
-        /// <summary>速度、动作耗时、心跳周期、失联超时、自恢复容差：改了回车或离开输入框就对在跑的车生效</summary>
+        /// <summary>每格耗时、动作耗时、心跳周期、失联超时、自恢复容差：回车或离开输入框时应用</summary>
         private void ApplyGalaxisDurations()
         {
-            int speed = Math.Clamp(ParseInt(GalaxisSpeedBox.Text, 1000), 50, 10000);
+            int step = Math.Clamp(ParseInt(GalaxisStepBox.Text, 1000), 10, 60000);
             int action = Math.Clamp(ParseInt(GalaxisActionBox.Text, 1500), 0, 60000);
             int beat = Math.Clamp(ParseInt(GalaxisBeatBox.Text, 500), 100, 10000);
             int lost = Math.Clamp(ParseInt(GalaxisLostBox.Text, 3000), 500, 600000);
             int tolerance = Math.Clamp(ParseInt(GalaxisToleranceBox.Text, 100), 0, 60000);
+            GalaxisStepBox.Text = step.ToString();
+            GalaxisActionBox.Text = action.ToString();
             foreach (var host in _galaxisHosts)
             {
                 host.HeartbeatMs = beat;
                 host.LostTimeoutMs = lost;
                 host.Update(c =>
                 {
-                    c.SpeedMmPerSec = speed;
+                    c.StepMs = step;
                     c.ActionMs = action;
                     c.RecoverToleranceMm = tolerance;
                     // 接收成功（结果 1）至少保持两个心跳
@@ -285,19 +292,22 @@ namespace Kean.Tools.RgvSimulatorGui
             int type = int.TryParse((GalaxisCmdTypeBox.SelectedItem as ComboBoxItem)?.Tag as string, out var t) ? t : 1;
             int node = int.TryParse((GalaxisCmdNodeBox.SelectedItem as ComboBoxItem)?.Tag as string, out var n) ? n : 0;
             var car = vm.Car;
-            int x = car.X, y = car.Y, z = car.Z;
+            var (x, y, z) = vm.Host.Read(c => c.ActualCell);
             int ex = 0, ey = 0, ez = 0;
             string target = (GalaxisCmdTargetBox.Text ?? "").Trim();
             bool hasTarget = target.Length > 0;
             if (hasTarget)
             {
                 var parts = target.Split(new[] { '-', ',', ' ' }, StringSplitOptions.RemoveEmptyEntries);
-                if (parts.Length != 3 || !byte.TryParse(parts[0], out var bx) || !byte.TryParse(parts[1], out var by) || !byte.TryParse(parts[2], out var bz))
+                if (parts.Length != 3
+                    || !byte.TryParse(parts[0], out var tier)
+                    || !byte.TryParse(parts[1], out var row)
+                    || !byte.TryParse(parts[2], out var bay))
                 {
-                    Log("穿梭板：终点 / 坐标要填「x-y-z」，例如 5-1-1");
+                    Log("穿梭板：终点 / 坐标要填「层-排-列」，例如 01-05-01");
                     return;
                 }
-                (ex, ey, ez) = (bx, by, bz);
+                (ex, ey, ez) = (row, bay, tier);
             }
             long distance = long.TryParse((GalaxisCmdDistanceBox.Text ?? "").Trim(), out var d) ? d : 0;
             var fields = new Fields { ["taskType"] = (long)type, ["hasRack"] = GalaxisCmdRackToggle.IsChecked == true ? 1L : 0L, ["taskEndNodeType"] = (long)node };
@@ -306,13 +316,12 @@ namespace Kean.Tools.RgvSimulatorGui
                 case GalaxisShuttle.MoveXMinus or GalaxisShuttle.MoveXPlus or GalaxisShuttle.MoveYMinus or GalaxisShuttle.MoveYPlus:
                     if (!hasTarget)
                     {
-                        Log("穿梭板：运动任务要填终点 x-y-z");
+                        Log("穿梭板：运动任务要填终点 层-排-列");
                         return;
                     }
                     if (distance <= 0)
                     {
-                        // 没填距离：按格数 × 1000 mm 估
-                        distance = (Math.Abs(ex - x) + Math.Abs(ey - y)) * 1000L;
+                        distance = (Math.Abs(ex - x) + Math.Abs(ey - y)) * (long)car.MmPerCell;
                     }
                     Set(x, y, z, ex, ey, ez);
                     break;
@@ -321,7 +330,7 @@ namespace Kean.Tools.RgvSimulatorGui
                     // 设置坐标 / 自恢复：起点 = 填的坐标（自恢复不填时全 0，车用出事那条任务的起点）
                     if (type == GalaxisShuttle.SetCoordTask && !hasTarget)
                     {
-                        Log("穿梭板：设置坐标要填坐标 x-y-z（填在“终点”框里）");
+                        Log("穿梭板：设置坐标要填坐标 层-排-列（填在“终点”框里）");
                         return;
                     }
                     if (type == GalaxisShuttle.RecoverTask && distance <= 0)

@@ -186,6 +186,7 @@ namespace Kean.Tools.RgvSimulatorGui.World
         /// <summary>
         /// project.json 的 database 段（cells、devices 两条 select）：从 RCS 库读，读成功写快照（cells.csv / devices.json 同格式 + snapshot.json 记时间）；
         /// 连不上、或 --offline 时用快照。没有 database 段就只用 cells / devices 文件。
+        /// database.refresh：always（缺省，每次加载读库）、missing（快照存在就不连库，缺失时才读一次）、never（从不读库）。
         /// </summary>
         private void ReadDatabase(JsonObject database, string folder, string cellsPath, string devicesPath, bool offline)
         {
@@ -203,6 +204,21 @@ namespace Kean.Tools.RgvSimulatorGui.World
                 return;
             }
             string snapshot = SnapshotTime is DateTime time ? $"快照（{time:yyyy-MM-dd HH:mm:ss}）" : "快照（时间未知）";
+            string refresh = ((string)database["refresh"])?.Trim();
+            bool always = string.IsNullOrWhiteSpace(refresh) || string.Equals(refresh, "always", StringComparison.OrdinalIgnoreCase);
+            bool missing = string.Equals(refresh, "missing", StringComparison.OrdinalIgnoreCase);
+            bool never = string.Equals(refresh, "never", StringComparison.OrdinalIgnoreCase);
+            if (!always && !missing && !never)
+            {
+                Errors.Add("project.json 的 database.refresh 只能是 always、missing 或 never");
+                return;
+            }
+            bool hasSnapshot = File.Exists(cellsPath) && File.Exists(devicesPath);
+            if (never || (missing && hasSnapshot))
+            {
+                DataSource = snapshot + (never ? "，配置不读库" : "，快照优先");
+                return;
+            }
             if (offline)
             {
                 DataSource = snapshot + "，--offline 不连库";
@@ -414,10 +430,21 @@ namespace Kean.Tools.RgvSimulatorGui.World
                 {
                     foreach (var (server, address) in servers)
                     {
-                        // 有的 RCS 在这一层还嵌了一层（如 Tcp:Server:{名字}、Tcp:Client:{}），不是「名字 → 地址」的直接跳过
+                        // 模拟车主动连接 RCS 的 Tcp:Server，忽略反向连接的 Tcp:Client。
+                        // 保留旧版 Tcp:{名字} 写法，同名时优先用显式监听地址。
+                        if (kind.Equals("Tcp", StringComparison.OrdinalIgnoreCase) &&
+                            server.Equals("Server", StringComparison.OrdinalIgnoreCase) &&
+                            address is JsonObject listeners)
+                        {
+                            foreach (var (name, listener) in listeners)
+                            {
+                                if (listener is JsonValue item && item.TryGetValue(out string endpoint))
+                                    result[(kind, name)] = endpoint;
+                            }
+                        }
                         if (address is JsonValue value && value.TryGetValue(out string text))
                         {
-                            result[(kind, server)] = text;
+                            result.TryAdd((kind, server), text);
                         }
                     }
                 }
