@@ -121,14 +121,18 @@ namespace Kean.Tools.RgvSimulatorGui
         /// <summary>上方有货（报文里 0 有货 1 无货）</summary>
         public bool Cargo
         {
-            get => Car.Cargo;
+            get => Host.Read(c => c.HasOverhead);
             set
             {
-                if (Car.Cargo == value)
+                if (Cargo == value) return;
+                string reason = null;
+                Host.Update(c => c.TrySetField("hasRack", value ? 0L : 1L, out reason));
+                if (reason != null)
                 {
+                    _log($"穿梭板{Device}：{reason}");
+                    Raise(nameof(Cargo));
                     return;
                 }
-                Host.Update(c => c.Cargo = value);
                 Changed(nameof(Cargo), $"上方货物 → {(value ? "有货" : "无货")}");
             }
         }

@@ -111,7 +111,11 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
         public int PalletStatus;            // 0 降 1 升 2 异常
         public int Axis = AxisX;            // 换向状态
         public int DriveDirection;          // 0 静止，1–4 同任务类型
-        public bool Cargo;                  // 上方有货（报文里 0 有货 1 无货）
+        public bool Cargo;                  // 货格模式：车上实际载货；旧模式保留手工模拟值
+        // 不使用静态全局仓库，也不隐式接入现场。只有启用联动的同组仿真车共享货格。
+        public GalaxisShelfStock ShelfStock { get; init; }
+        public bool HasOverhead => Cargo || (PalletStatus == 0 && ShelfStock?.Has(CurrentCell()) == true);
+        private bool CanEditShelf => !IsBusy && DriveDirection == 0 && PalletStatus == 0 && !Cargo && _actualZ == Z;
         public int Battery = 90;
         public bool Charging;
         public int ComponentType;
@@ -171,6 +175,7 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
         /// <summary>手工改当前坐标（「x-y-z」）</summary>
         public bool TrySetPosition(string text)
         {
+            if (ShelfStock != null && !CanEditShelf) return false;
             var parts = (text ?? "").Split(new[] { '-', ',', ' ', '/' }, StringSplitOptions.RemoveEmptyEntries);
             if (parts.Length != 3 || !byte.TryParse(parts[0], out var x) || !byte.TryParse(parts[1], out var y) || !byte.TryParse(parts[2], out var z))
             {
@@ -288,9 +293,14 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
                 problem = $"方向 {TypeText(task.Type)} 和起点 {task.FromX}-{task.FromY}-{task.FromZ}、终点 {task.ToX}-{task.ToY}-{task.ToZ} 对不上";
                 return false;
             }
+            if (ShelfStock != null && (task.HasRack != Cargo || PalletStatus != (Cargo ? 1 : 0)))
+            {
+                problem = "普通货格演练：下发载荷、托板与实际载货不一致";
+                return false;
+            }
             if (task.FromX != X || task.FromY != Y || task.FromZ != Z)
             {
-                if (StrictStart)
+                if (StrictStart || ShelfStock != null)
                 {
                     problem = $"起点 {task.FromX}-{task.FromY}-{task.FromZ} 不是车当前坐标 {Position}";
                     return false;
@@ -544,6 +554,11 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
 
         private void FinishAction()
         {
+            if (ShelfStock != null && _task.Type is LiftTask or LowerTask)
+            {
+                FinishShelfAction();
+                return;
+            }
             switch (_task.Type)
             {
                 case LiftTask:
@@ -565,6 +580,46 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
                         return;
                     }
                     break;
+            }
+            Complete(ResultDone);
+        }
+
+        // 只模拟同一普通格内取放。高/低是机械状态，不代表物料已交接。
+        private void FinishShelfAction()
+        {
+            var cell = (X, Y, Z);
+            bool startGiven = _task.FromX != 0 || _task.FromY != 0 || _task.FromZ != 0;
+            bool endGiven = _task.ToX != 0 || _task.ToY != 0 || _task.ToZ != 0;
+            bool lift = _task.Type == LiftTask;
+            // 兼容已有手工面板原地命令的全零坐标；给定地址时必须是本车当前格。
+            if (_actualZ != Z || _task.DistanceMm != 0 || (startGiven && cell != (_task.FromX, _task.FromY, _task.FromZ))
+                || (endGiven && cell != (_task.ToX, _task.ToY, _task.ToZ)) || _task.HasRack != !lift
+                || (lift ? PalletStatus != 0 || Cargo : PalletStatus != 1))
+            {
+                Warn("普通货格演练：当前姿态、任务参数或位置不匹配，未交接");
+                Complete(ResultError);
+                return;
+            }
+            if (lift)
+            {
+                Cargo = !EmptyLift && ShelfStock.TryTake(cell);
+                PalletStatus = 1;
+                // 保留原空顶信号：动作完成不等于取得货物，不广播物料移交。
+                if (Cargo) Raised?.Invoke("lift", CellCode);
+                else _log($"穿梭板{DeviceId} 托板已升，未取到货物");
+            }
+            else
+            {
+                bool carried = Cargo;
+                if (carried && !ShelfStock.TryPut(cell))
+                {
+                    Warn("普通货格演练：目标已有货，货物留在车上");
+                    Complete(ResultError);
+                    return;
+                }
+                PalletStatus = 0;
+                Cargo = false;
+                if (carried) Raised?.Invoke("lower", CellCode);
             }
             Complete(ResultDone);
         }
@@ -614,7 +669,7 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
             f["reserveStatus"] = (long)Axis;
             f["driveDirection"] = (long)DriveDirection;
             // yzc 上方货物状态：0 有货 1 无货（和下发的“是否带货”反着）
-            f["hasRack"] = Cargo ? 0L : 1L;
+            f["hasRack"] = HasOverhead ? 0L : 1L;
             f["electric"] = (long)Battery;
             f["componentType"] = (long)ComponentType;
             f["usage"] = Usage;
@@ -689,6 +744,21 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
         public bool TrySetField(string field, long value, out string error)
         {
             error = null;
+            if (ShelfStock != null)
+            {
+                if (field == "palletStatus" || (!CanEditShelf && field is "curX" or "curY" or "curZ" or "hasRack"))
+                {
+                    error = "普通货格演练：托板仅随动作改变，位置和货格仅允许低位空车静止时编辑";
+                    return false;
+                }
+                if (field == "hasRack")
+                {
+                    if (value is not (0 or 1)) { error = "上方货物只接受 0 或 1"; return false; }
+                    if (value == 0) ShelfStock.TryPut((X, Y, Z));
+                    else ShelfStock.TryTake((X, Y, Z));
+                    return true;
+                }
+            }
             if (ErrorBits.Any(e => e.Name == field))
             {
                 SetError(field, value != 0);

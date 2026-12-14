@@ -851,6 +851,8 @@
                                 <ui:ToggleSwitch x:Name="GalaxisTestRcsToggle" Content="内置测试 RCS（在上面的端口监听，没有 RCS 驱动时自测用）" IsChecked="True" Margin="0,0,24,0"
                                                  Checked="OnGalaxisTestRcsChanged" Unchecked="OnGalaxisTestRcsChanged"
                                                  ToolTip="开着时模拟器自己在 RCS 端口当服务端：自动回心跳，手工任务经它走真实 TCP 发给车。接真 RCS 时关掉"/>
+                                <ui:ToggleSwitch x:Name="GalaxisShelfToggle" Content="本机普通货格演练（重建生效）" IsChecked="False" Margin="0,0,24,0"
+                                                 ToolTip="仅手工建车、127.0.0.1、25/51 字节字段表。低位空车停车勾上方货物向该格放货，同组共享，重建清空；不读写业务库存。"/>
                                 <ui:ToggleSwitch x:Name="GalaxisAutoAckToggle" Content="测试 RCS 自动回心跳" IsChecked="True"
                                                  Checked="OnGalaxisAutoAckChanged" Unchecked="OnGalaxisAutoAckChanged"
                                                  ToolTip="关掉后车端超时报失联"/>

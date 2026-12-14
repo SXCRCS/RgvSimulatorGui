@@ -99,8 +99,21 @@ namespace Kean.Tools.RgvSimulatorGui
 
         private void StartGalaxis()
         {
-            StopGalaxis();
             string rcsHost = (GalaxisHostBox.Text ?? "").Trim();
+            GalaxisShelfStock shelf = null;
+            if (GalaxisShelfToggle.IsChecked == true)
+            {
+                var selected = ProtocolCatalog.Current?.Find(GalaxisTableBox.SelectedItem as string);
+                if (rcsHost != "127.0.0.1" || selected?.Name != ProtocolCatalog.GalaxisShuttleName
+                    || selected.Command.FrameBytes != 25 || selected.Feedback.FrameBytes != 51
+                    || selected.Command.Find("hasRack") == null || selected.Feedback.Find("hasRack") == null)
+                {
+                    Log("普通货格演练只支持本机 127.0.0.1 的 galaxis-shuttle 工作簿字段表");
+                    return;
+                }
+                shelf = new GalaxisShelfStock();
+            }
+            StopGalaxis();
             int port = Math.Clamp(ParseInt(GalaxisPortBox.Text, 6100), 1, 65535);
             int startId = Math.Clamp(ParseInt(GalaxisStartIdBox.Text, 1), 1, 255);
             int count = Math.Clamp(ParseInt(GalaxisCountBox.Text, 3), 1, 50);
@@ -128,7 +141,7 @@ namespace Kean.Tools.RgvSimulatorGui
                     Log("穿梭板：设备号超过 255（报文里只有 1 个字节），后面的不建");
                     break;
                 }
-                var car = new GalaxisShuttle(device, Log);
+                var car = new GalaxisShuttle(device, Log) { ShelfStock = shelf };
                 string position = i < positions.Length ? positions[i] : $"{1 + 2 * i}-1-1";
                 if (!car.TrySetPosition(position))
                 {
@@ -139,6 +152,7 @@ namespace Kean.Tools.RgvSimulatorGui
                 _galaxisHosts.Add(host);
                 _galaxisCars.Add(new GalaxisVm(host, Log) { Project = "（手工）" });
             }
+            if (shelf != null) Log("普通货格演练已启用：同组共用空货格，低位停车勾选上方货物可放入模拟托盘；重建后清空");
             ApplyGalaxisDurations();
             foreach (var host in _galaxisHosts)
             {
