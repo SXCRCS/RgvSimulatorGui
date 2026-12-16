@@ -54,6 +54,21 @@ An industrial warehouse automation & PLC device simulator built with **.NET 8 + 
 
 ---
 
+## Linux 无界面入口
+
+Linux 和 Windows GUI 共用本仓的 Sim.Core、协议表及原生设备行为；Linux 入口不会启动 Windows UI，也不使用仓外临时服务。Windows 的使用方法保持不变。
+
+先准备与原 GUI 相同格式的项目文件：明确指定项目范围、真实设备参数和 RCS appsettings（含原只读数据库连接），不要把口令、绝对部署路径或测试路线提交到仓库。可一次传多个项目文件。正式入口目前承载 Galaxis TCP 四向车与 OPC UA 输送线；其它已配置的行为会拒绝启动，RFID 实物读卡工具仍留在 Windows。项目中未映射为模拟行为的设备只报告数量，不冒充在线。
+
+    dotnet run --project Sim.Cli/RgvSimulatorCli.csproj -c Release -- --check /path/to/project.json
+    dotnet run --project Sim.Cli/RgvSimulatorCli.csproj -c Release -- --serve /path/to/project.json
+
+--check 读取原 RCS 测试库和项目配置，不打开模拟设备端口、不输入任务或应答。项目不能用离线快照替代真实库；数据库和设备地址必须是本机回环。重复设备编号、重复车号或共用 OPC 读写节点会先被拦下，不给多个设备造独立反馈。--serve 使用原报文、原状态机和原时钟；启动前确认端口未占用、已有模拟器已经受控停机，并核对 WCS 中尚未发送的任务。正常结束可用 Ctrl+C 或 SIGTERM。
+
+如果后端已启用正式 `Simulation:Conveyors:UseStandardConnection`，所有 CLI 项目文件须引用同一个实际 RCS `appsettings.json`，`Simulation:Conveyors:DeviceIds` 必须为非空且无重复的数字清单，旧验证开关 `Enabled` 和 `OrdersEnabled` 关闭。载入的输送线必须与该清单完全吻合，漏配与超范围均拒绝启动。请把生效的站点配置保存在受保护的运行配置里，避免后端以额外环境变量覆盖此清单。模拟器只核对范围，后端仍负责发令闸门。
+
+本入口没有自动补货、固定设备编号或站点路线，不从外部设备读取数据。进程冷启动不承诺保留上次的内存互动轨迹；如需保留现场证据，先留存数据库状态和原始报文日志再停止。首次启动使用当前用户独立的 OPC 应用证书目录，不修改已运行项目的证书。
+
 ## Getting Started / 运行与发布
 
 Requires **Windows** and **.NET 8 SDK**.
@@ -73,3 +88,7 @@ dotnet publish RCS.Tools.RgvSimulatorGui.csproj -c Release -r win-x64
 ## License / 许可
 
 MIT License — see [LICENSE](LICENSE) for details.
+
+### Linux CLI 的 Galaxis 货位初始化
+
+Linux CLI 在连接前只读当前项目本机 RCS 的 WCS_CELL.cell_status=1，仅加载项目地图内且坐标一致的货位。依据 Kernel:Galaxis 的 SwapXY/offset 换算协议坐标；--check 报告数量、不连接设备。读取失败或坐标不符时不启动。运行中不轮询覆盖、不回写库，空顶不冒充载货。

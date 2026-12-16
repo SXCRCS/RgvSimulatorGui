@@ -8,6 +8,7 @@
 		<TargetFramework>net8.0</TargetFramework>
 		<AssemblyName>Sim.Core</AssemblyName>
 		<RootNamespace>Kean.Tools.RgvSimulatorGui</RootNamespace>
+		<EnableRfidTester Condition="'$(EnableRfidTester)' == '' and '$(OS)' == 'Windows_NT'">true</EnableRfidTester>
 	</PropertyGroup>
 
 	<ItemGroup>
@@ -25,16 +26,20 @@
 
 	<ItemGroup>
 	  <!-- RFID 读写器协议（0x5A）：直接链接 RCS 的源码，模拟器“连真机读卡”跑的就是 RCS 里的同一套客户端 -->
-	  <Compile Include="..\..\..\..\SXC_CQ\RCS.Infrastructure.Network\RfidFrame.cs" Link="Rfid\Rcs\RfidFrame.cs" />
-	  <Compile Include="..\..\..\..\SXC_CQ\RCS.Infrastructure.Network\RfidReaderClient.cs" Link="Rfid\Rcs\RfidReaderClient.cs" />
+	  <Compile Include="..\..\..\..\SXC_CQ\RCS.Infrastructure.Network\RfidFrame.cs" Link="Rfid\Rcs\RfidFrame.cs" Condition="'$(EnableRfidTester)' == 'true'" />
+	  <Compile Include="..\..\..\..\SXC_CQ\RCS.Infrastructure.Network\RfidReaderClient.cs" Link="Rfid\Rcs\RfidReaderClient.cs" Condition="'$(EnableRfidTester)' == 'true'" />
 	</ItemGroup>
 
 	<ItemGroup>
 	  <!-- 界面、双向对拍测试工程、回放工具（进程内跑 Core 时）要用 internal 的类型 -->
 	  <InternalsVisibleTo Include="RgvSimulatorGui" />
+		<InternalsVisibleTo Include="RgvSimulatorCli" />
 	  <InternalsVisibleTo Include="Galaxis.Tests" />
 	  <InternalsVisibleTo Include="SimFieldTests.CQ" />
 	  <InternalsVisibleTo Include="SimFieldTests.HF" />
 	</ItemGroup>
 
+  <ItemGroup Condition="'$(EnableRfidTester)' != 'true'">
+    <Compile Remove="Rfid/**" />
+  </ItemGroup>
 </Project>
