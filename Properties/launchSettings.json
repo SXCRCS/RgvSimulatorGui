@@ -2,7 +2,7 @@
   "profiles": {
     "RCS.Tools.RgvSimulatorGui": {
       "commandName": "Project",
-      "commandLineArgs": "--project standard"
+      "commandLineArgs": "--project galaxis-2f"
     }
   }
 }

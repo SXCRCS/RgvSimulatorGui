@@ -252,16 +252,6 @@
                                 </StackPanel>
                             </StackPanel>
                         </RadioButton>
-                        <RadioButton x:Name="NavRfid" Style="{StaticResource NavItem}" Tag="rfid" Checked="OnNavChecked"
-                                     ToolTip="RFID 读写器：连现场真机读卡（读写器取 RCS appsettings 的 Connections:Rfid）">
-                            <StackPanel Orientation="Horizontal">
-                                <Ellipse x:Name="RfidNavLed" Style="{StaticResource NavLed}"/>
-                                <StackPanel Margin="10,0,0,0">
-                                    <TextBlock Text="RFID 读写器" Style="{StaticResource NavTitle}"/>
-                                    <TextBlock x:Name="RfidNavStatus" Text="未启动" Style="{StaticResource NavStatus}"/>
-                                </StackPanel>
-                            </StackPanel>
-                        </RadioButton>
                     <TextBlock Text="调试" Style="{StaticResource NavGroupLabel}"/>
                         <RadioButton x:Name="NavFields" Style="{StaticResource NavItem}" Tag="fields" Checked="OnNavChecked" ToolTip="按字段表自动列出每台在跑设备的全部字段，可手改的字段直接改">
                             <StackPanel Orientation="Horizontal">
@@ -1307,77 +1297,6 @@
                                 </StackPanel>
                             </Grid>
                         </DockPanel>
-                    </Border>
-                </Grid>
-
-                <!-- ================= RFID 读写器 ================= -->
-                <Grid x:Name="RfidPage" Grid.Row="0" Visibility="Collapsed">
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="*"/>
-                    </Grid.RowDefinitions>
-
-                    <StackPanel Grid.Row="0" Margin="4,4,0,14">
-                        <TextBlock Text="RFID 读写器" Style="{StaticResource PageTitle}"/>
-                        <TextBlock Style="{StaticResource PageSubtitle}"
-                                   Text="连现场真机读卡 · 读写器取 RCS appsettings 的 Connections:Rfid · 读卡流程同 RCS（停止 → 连续读 → 第一张或超时 → 停止）"/>
-                    </StackPanel>
-
-                    <!-- 读卡参数 + 按钮 -->
-                    <Border Grid.Row="1" Style="{StaticResource Card}" Padding="16,12,16,6" Margin="0,0,0,10">
-                        <WrapPanel VerticalAlignment="Center">
-                            <StackPanel Style="{StaticResource Field}">
-                                <TextBlock Text="标签协议" Style="{StaticResource FieldCaption}"/>
-                                <ComboBox x:Name="RfidProtocolBox" Width="150" SelectedIndex="0" ToolTip="现场标签是国军标 GJB；用 6C 读不到">
-                                    <ComboBoxItem Tag="GJB" Content="GJB 国军标"/>
-                                    <ComboBoxItem Tag="6C" Content="6C（EPC）"/>
-                                </ComboBox>
-                            </StackPanel>
-                            <StackPanel Style="{StaticResource Field}">
-                                <TextBlock Text="天线" Style="{StaticResource FieldCaption}"/>
-                                <ui:TextBox x:Name="RfidAntennaBox" Width="110" Text="1,2,3,4" ClearButtonEnabled="False" ToolTip="天线号，逗号分隔"/>
-                            </StackPanel>
-                            <StackPanel Style="{StaticResource Field}">
-                                <TextBlock Text="超时 ms" Style="{StaticResource FieldCaption}"/>
-                                <ui:TextBox x:Name="RfidTimeoutBox" Width="90" Text="2000" ClearButtonEnabled="False"/>
-                            </StackPanel>
-                            <ui:Button x:Name="RfidReadBtn" Content="读卡" Appearance="Primary" Icon="{ui:SymbolIcon Tag24}" Margin="4,0,8,10" VerticalAlignment="Bottom"
-                                       IsEnabled="False" Click="OnRfidReadClick" ToolTip="选中的读写器读一次"/>
-                            <ui:Button x:Name="RfidReadAllBtn" Content="全部读卡" Icon="{ui:SymbolIcon TagMultiple24}" Margin="0,0,8,10" VerticalAlignment="Bottom"
-                                       IsEnabled="False" Click="OnRfidReadAllClick" ToolTip="每台读写器各读一次"/>
-                        </WrapPanel>
-                    </Border>
-
-                    <!-- 读写器表 -->
-                    <Border Grid.Row="2" Style="{StaticResource Card}" Padding="4,10,4,4">
-                        <Grid>
-                            <DataGrid x:Name="RfidGrid" Style="{StaticResource DeviceGrid}">
-                                <DataGrid.Columns>
-                                    <DataGridTemplateColumn Header="读写器" Width="Auto" CellTemplate="{StaticResource DeviceIdCell}"/>
-                                    <DataGridTextColumn Header="入口" Width="Auto" IsReadOnly="True" Binding="{Binding Entries}" ElementStyle="{StaticResource CellRead}"/>
-                                    <DataGridTextColumn Header="地址" Width="Auto" IsReadOnly="True" Binding="{Binding FieldAddress}" ElementStyle="{StaticResource CellMono}"/>
-                                    <DataGridTemplateColumn Header="连接" Width="Auto" CellTemplate="{StaticResource LinkPillCell}"/>
-                                    <DataGridTemplateColumn Header="状态" Width="Auto" CellTemplate="{StaticResource StatePillCell}"/>
-                                    <DataGridTextColumn Header="读到的标签" Width="Auto" MinWidth="110" IsReadOnly="True" Binding="{Binding LastTag}">
-                                        <DataGridTextColumn.ElementStyle>
-                                            <Style TargetType="TextBlock" BasedOn="{StaticResource CellMono}">
-                                                <Setter Property="FontWeight" Value="Bold"/>
-                                                <Setter Property="FontSize" Value="14"/>
-                                            </Style>
-                                        </DataGridTextColumn.ElementStyle>
-                                    </DataGridTextColumn>
-                                    <DataGridTextColumn Header="时间" Width="Auto" IsReadOnly="True" Binding="{Binding LastTime}" ElementStyle="{StaticResource CellMono}"/>
-                                    <DataGridTextColumn Header="成功/次数" Width="Auto" IsReadOnly="True" Binding="{Binding Counts}" ElementStyle="{StaticResource CellReadNum}"/>
-                                    <DataGridTextColumn Header="天线前全部" Width="Auto" MinWidth="120" IsReadOnly="True" Binding="{Binding AllTags}" ElementStyle="{StaticResource CellMono}"/>
-                                    <DataGridTextColumn Header="说明" Width="*" MinWidth="200" IsReadOnly="True" Binding="{Binding LastResult}" ElementStyle="{StaticResource CellRead}"/>
-                                </DataGrid.Columns>
-                            </DataGrid>
-                            <StackPanel x:Name="RfidEmptyHint" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,36,0,0" IsHitTestVisible="False">
-                                <ui:SymbolIcon Symbol="Tag24" FontSize="40" HorizontalAlignment="Center" Foreground="{DynamicResource TextFillColorDisabledBrush}"/>
-                                <TextBlock Text="没有读写器：RCS 的 appsettings 里配 Connections:Rfid（名称 → IP:端口），加载项目后自动连接" Margin="0,10,0,0" Foreground="{DynamicResource TextFillColorTertiaryBrush}"/>
-                            </StackPanel>
-                        </Grid>
                     </Border>
                 </Grid>
 

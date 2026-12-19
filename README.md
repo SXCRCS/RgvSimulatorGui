@@ -1,6 +1,6 @@
 # RgvSimulatorGui
 
-An industrial warehouse automation & PLC device simulator built with **.NET 8 + WPF**, designed to simulate fleets of four-way shuttles (RGVs), hoists/elevators, conveyors, scanners, safety doors, and RFID readers against upper-level **RCS / WCS** scheduling systems at scale — without requiring physical hardware or PLCs.
+An industrial warehouse automation & PLC device simulator built with **.NET 8 + WPF**, designed to simulate fleets of four-way shuttles (RGVs), hoists/elevators, conveyors, scanners, and safety doors against upper-level **RCS / WCS** scheduling systems at scale — without requiring physical hardware or PLCs.
 
 工业立体库设备与 PLC 模拟上位机（**.NET 8 + WPF**），内置多协议仿真核心，用于在没有真实 PLC / 现场设备的情况下与上位机调度系统（RCS / WCS）进行大规模联调、压测与故障演练。
 
@@ -12,7 +12,6 @@ An industrial warehouse automation & PLC device simulator built with **.NET 8 + 
   - **OPC UA Server** (`OpcUaFrameServer`): Embedded OPC UA server with configurable namespace & node templates (`ns=3;s=...`) for PLC byte-frame exchange.
   - **Modbus TCP Slave** (`ModbusTcpSlave`): Configurable bind address (`0.0.0.0` / `127.0.0.1`) for shuttle and hoist register simulation.
   - **Custom TCP Framing** (`TcpFrames`, `TcpDeviceHost`): Binary protocol framing with header/length/CRC16-MODBUS/tail validation, sticky/split packet handling (`FrameSplitter`), heartbeat keepalive, and automatic reconnect (e.g. GALAXIS four-way shuttle).
-  - **RFID Reader Testing** (`RfidReaderTester`): Dedicated RFID debugging and simulation panel.
 
 - **Declarative Protocol Tables & Behavior Engine / 声明式字段表与行为引擎**
   - JSON-driven protocol tables (`config/protocols/*.json`) separating feedback and command frame definitions (offsets, types, descriptions) with validation against device behaviors.
@@ -36,12 +35,11 @@ An industrial warehouse automation & PLC device simulator built with **.NET 8 + 
 │   ├── Protocol/             # Declarative binary frame specs & protocol catalog
 │   ├── Transport/            # Embedded OPC UA server, Modbus TCP slave, Custom TCP framing
 │   ├── Trace/                # Device & message frame tracing
-│   ├── Rfid/                 # RFID reader test utilities
 │   └── World/                # Cell maps, project loader, device hosts, conveyor routing
 ├── Devices/                  # OPC UA device adapters
 ├── config/                   # Project profiles, protocol tables, behaviors, and interaction rules
 ├── Assets/                   # Application icons and UI assets
-└── MainWindow.*.cs           # WPF-UI Fluent frontend (Dashboard, Control, Projects, Galaxis, RFID)
+└── MainWindow.*.cs           # WPF-UI Fluent frontend (Dashboard, Control, Projects, Galaxis)
 ```
 
 ---
@@ -81,7 +79,7 @@ dotnet run --project RCS.Tools.RgvSimulatorGui.csproj
 dotnet publish RCS.Tools.RgvSimulatorGui.csproj -c Release -r win-x64
 ```
 
-> **Note on NuGet**: Packages restore from `nuget.org` by default. The `wpf-ui-offline` entry in `nuget.config` is an optional local offline cache path and can be adjusted or removed if unused.
+> **Note on NuGet**: Packages restore from `nuget.org`. On an offline machine add your own package folder as a user-level source: `dotnet nuget add source <folder> -n wpf-ui-offline`.
 
 ---
 

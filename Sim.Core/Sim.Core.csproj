@@ -24,11 +24,11 @@
 	  <None Include="..\config\**\*.json;..\config\**\*.csv" Link="config\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
 	</ItemGroup>
 
-	<ItemGroup>
-	  <!-- RFID 读写器协议（0x5A）：直接链接 RCS 的源码，模拟器“连真机读卡”跑的就是 RCS 里的同一套客户端 -->
-	  <Compile Include="..\..\..\..\SXC_CQ\RCS.Infrastructure.Network\RfidFrame.cs" Link="Rfid\Rcs\RfidFrame.cs" Condition="'$(EnableRfidTester)' == 'true'" />
-	  <Compile Include="..\..\..\..\SXC_CQ\RCS.Infrastructure.Network\RfidReaderClient.cs" Link="Rfid\Rcs\RfidReaderClient.cs" Condition="'$(EnableRfidTester)' == 'true'" />
-	</ItemGroup>
+	<!--
+	  新加坡现场 RCS 不配 RFID，StandCodeSXC 也没有 RFID 源码；读写器页已移除，避免链接不存在的 SXC_CQ 工程。
+	  要恢复：把 MainWindow.Rfid.cs / RfidVm.cs / Sim.Core\Rfid\RfidReaderTester.cs 从 git 取回，
+	  再把两条 Compile 指回实际的 RCS 源码路径（RfidFrame.cs / RfidReaderClient.cs）。
+	-->
 
 	<ItemGroup>
 	  <!-- 界面、双向对拍测试工程、回放工具（进程内跑 Core 时）要用 internal 的类型 -->

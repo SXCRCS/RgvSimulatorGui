@@ -96,13 +96,14 @@ namespace Kean.Tools.RgvSimulatorGui.World
         public DateTime? SnapshotTime { get; private set; }
 
         /// <param name="offline">--offline：只用快照，不连库（回放一律走离线）</param>
-        public static SimProject Load(string path, bool offline = false)
+        /// <param name="readDatabase">一定读库，不管 database.refresh 和快照（命令行入口要真实库，不接受快照）</param>
+        public static SimProject Load(string path, bool offline = false, bool readDatabase = false)
         {
             path = Path.GetFullPath(path);
             var project = new SimProject { FilePath = path };
             try
             {
-                project.LoadCore(path, offline);
+                project.LoadCore(path, offline, readDatabase);
             }
             catch (Exception ex)
             {
@@ -111,7 +112,7 @@ namespace Kean.Tools.RgvSimulatorGui.World
             return project;
         }
 
-        private void LoadCore(string path, bool offline)
+        private void LoadCore(string path, bool offline, bool readDatabase)
         {
             string folder = Path.GetDirectoryName(path);
             var root = JsonNode.Parse(File.ReadAllText(path), documentOptions: JsonOptions)?.AsObject()
@@ -156,7 +157,7 @@ namespace Kean.Tools.RgvSimulatorGui.World
             var connections = LoadConnections(folder, (string)root["rcsAppsettings"]);
             string cellsPath = Resolve(folder, (string)root["cells"] ?? "cells.csv");
             string devicesPath = Resolve(folder, (string)root["devices"] ?? "devices.json");
-            ReadDatabase(root["database"] as JsonObject, folder, cellsPath, devicesPath, offline);
+            ReadDatabase(root["database"] as JsonObject, folder, cellsPath, devicesPath, offline, readDatabase);
 
             // 设备清单 + 行为匹配 + 监听端点
             var devices = LoadDevices(devicesPath);
@@ -188,7 +189,7 @@ namespace Kean.Tools.RgvSimulatorGui.World
         /// 连不上、或 --offline 时用快照。没有 database 段就只用 cells / devices 文件。
         /// database.refresh：always（缺省，每次加载读库）、missing（快照存在就不连库，缺失时才读一次）、never（从不读库）。
         /// </summary>
-        private void ReadDatabase(JsonObject database, string folder, string cellsPath, string devicesPath, bool offline)
+        private void ReadDatabase(JsonObject database, string folder, string cellsPath, string devicesPath, bool offline, bool readDatabase)
         {
             string metaPath = Path.Combine(folder, "snapshot.json");
             SnapshotTime = ReadSnapshotTime(metaPath, cellsPath);
@@ -214,7 +215,7 @@ namespace Kean.Tools.RgvSimulatorGui.World
                 return;
             }
             bool hasSnapshot = File.Exists(cellsPath) && File.Exists(devicesPath);
-            if (never || (missing && hasSnapshot))
+            if (!readDatabase && (never || (missing && hasSnapshot)))
             {
                 DataSource = snapshot + (never ? "，配置不读库" : "，快照优先");
                 return;

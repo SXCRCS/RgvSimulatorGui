@@ -99,7 +99,6 @@ namespace Kean.Tools.RgvSimulatorGui
             WirePicker(ConveyorPicker, ConveyorGrid);
             InitHffl();                         // OPC 四向车页（MainWindow.Hffl.cs）
             InitGalaxis();                      // 穿梭板 TCP 页（MainWindow.Galaxis.cs）
-            InitRfid();                         // RFID 读写器页（MainWindow.Rfid.cs）
             CarGrid.SelectionChanged += OnSelectionChanged;
             _timer.Tick += (_, __) => OnTick();
             BuildSchemePicker();
@@ -137,7 +136,6 @@ namespace Kean.Tools.RgvSimulatorGui
                 StopCars();
                 StopHffl();
                 StopGalaxis();
-                StopRfid();
                 StopHoists();
                 StopConveyors();
             };
@@ -198,7 +196,6 @@ namespace Kean.Tools.RgvSimulatorGui
             RefreshConveyorRows();
             TickHffl();
             TickGalaxis();
-            TickRfid();
             SampleRates();
             RefreshNavStatus();
             RefreshDashboard();
@@ -214,7 +211,7 @@ namespace Kean.Tools.RgvSimulatorGui
         /// <summary>任何一类设备还在跑就保持定时器；全停了才停</summary>
         private void UpdateTimer()
         {
-            bool any = _cars.Count > 0 || _hoists.Count > 0 || _conveyorGroups.Count > 0 || _opcGroups.Count > 0 || _galaxisHosts.Count > 0 || _rfids.Count > 0;
+            bool any = _cars.Count > 0 || _hoists.Count > 0 || _conveyorGroups.Count > 0 || _opcGroups.Count > 0 || _galaxisHosts.Count > 0;
             if (any && !_timer.IsEnabled)
             {
                 _timer.Start();
@@ -244,7 +241,6 @@ namespace Kean.Tools.RgvSimulatorGui
                 : "设备表：按上面的参数生成（标签 = DB{写DB}.{偏移}，每台 10 字节）";
             RefreshHfflStatus();
             RefreshGalaxisStatus();
-            RefreshRfidStatus();
             UpdateTimer();
             RefreshNavStatus();
             RefreshDashboard();
@@ -257,7 +253,6 @@ namespace Kean.Tools.RgvSimulatorGui
             HoistNavStatus.Text = Summary(_hoists.Count, _hoists.Count(h => h.IsConnected), _hoists.Select(h => h.Port));
             RefreshHfflNavStatus();
             RefreshGalaxisNavStatus();
-            RefreshRfidNavStatus();
             RefreshNavLeds();
             var worlds = Worlds().ToList();
             RuleNavStatus.Text = worlds.Count == 0 ? "未启用" : $"{worlds.Sum(w => w.Engine.Rules.Rules.Count)} 条规则 · {worlds.Sum(w => w.Engine.Instances.Count)} 个实例";
@@ -311,7 +306,6 @@ namespace Kean.Tools.RgvSimulatorGui
             GalaxisPage.Visibility = page == "galaxis" ? Visibility.Visible : Visibility.Collapsed;
             HoistPage.Visibility = page == "hoist" ? Visibility.Visible : Visibility.Collapsed;
             ConveyorPage.Visibility = page == "conveyor" ? Visibility.Visible : Visibility.Collapsed;
-            RfidPage.Visibility = page == "rfid" ? Visibility.Visible : Visibility.Collapsed;
             FieldPage.Visibility = page == "fields" ? Visibility.Visible : Visibility.Collapsed;
             RulePage.Visibility = page == "rules" ? Visibility.Visible : Visibility.Collapsed;
             SettingsPage.Visibility = page == "settings" ? Visibility.Visible : Visibility.Collapsed;

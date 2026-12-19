@@ -255,7 +255,6 @@ namespace Kean.Tools.RgvSimulatorGui
             StopCars();
             StopHffl();
             StopGalaxis();
-            StopRfid();
             StopHoists();
             StopConveyors();
             StopModbusHandshakes();
@@ -459,11 +458,6 @@ namespace Kean.Tools.RgvSimulatorGui
             if (_hoists.Count > 0 && HoistGrid.SelectedIndex < 0)
             {
                 HoistGrid.SelectedIndex = 0;
-            }
-            // RFID 读写器不在设备表里：按各项目 appsettings 的 Connections:Rfid 连现场真机（没配就不建）
-            if (Projects.Any(pr => pr.RfidReaders.Count > 0))
-            {
-                StartRfid();
             }
             RefreshStatus();
         }

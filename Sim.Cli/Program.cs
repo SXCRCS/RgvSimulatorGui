@@ -55,7 +55,7 @@ try
                 shutdown.Token.ThrowIfCancellationRequested();
                 await StartOpc(p, port, stops);
             }
-                foreach (var car in plan.Cars)
+            foreach (var car in plan.Cars)
             {
                 shutdown.Token.ThrowIfCancellationRequested();
                 StartGalaxis(p, car, plan.ShelfStock, stops);
@@ -96,7 +96,7 @@ static Plan Load(string path)
     if (string.IsNullOrWhiteSpace(connection) || !LocalDatabase(connection))
         throw new InvalidDataException("The simulator requires the same-machine RCS test database (loopback). No remote connection was opened.");
     var formalScope = ReadFormalConveyorScope(settings);
-    var project = SimProject.Load(file);
+    var project = SimProject.Load(file, readDatabase: true);   // 项目配置成"快照优先"的也读库
     if (!project.Ok || !project.FromDatabase)
         throw new InvalidDataException($"RCS project load failed or used a fallback snapshot ({project.Errors.Count} validation error(s), {project.Warnings.Count} warning(s)). Check the selected profile and the read-only DB config.");
     var devices = project.Devices.Where(x => x.Behavior != null).ToArray();
