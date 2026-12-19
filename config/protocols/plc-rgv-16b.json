@@ -1,0 +1,23 @@
+{
+  "name": "plc-rgv-16b",
+  "transport": "opcua",
+  "byteOrder": "big",
+  "command":  { "node": "{server}.{writeTag}", "length": 16 },
+  "feedback": { "node": "{server}.{readTag}",  "length": 16 },
+  "commandFields": [
+    { "name": "header",      "at": 0, "type": "u8",  "note": "0 运行应答、1 新命令、2 完成应答、4 清故障" },
+    { "name": "type",        "at": 1, "type": "u8",  "note": "2 取货、3 送货、7 运动" },
+    { "name": "number",      "at": 2, "type": "u16", "note": "任务号" },
+    { "name": "destination", "at": 4, "type": "u32", "note": "目标输送机号" }
+  ],
+  "feedbackFields": [
+    { "name": "flag",        "at": 0, "type": "u8",  "note": "1 写入数据、2 读出正确" },
+    { "name": "state",       "at": 1, "type": "u8",  "note": "0 空闲 1 执行 2 完成 其它故障" },
+    { "name": "instruction", "at": 2, "type": "u16" },
+    { "name": "position",    "at": 4, "type": "u32", "note": "X 测距；0 时 RCS 视为离线" },
+    { "name": "fork1Loaded", "at": 8, "type": "bit", "bit": 0 },
+    { "name": "fork2Loaded", "at": 8, "type": "bit", "bit": 1 },
+    { "name": "fork3Loaded", "at": 8, "type": "bit", "bit": 2 },
+    { "name": "onlineOk",    "at": 8, "type": "bit", "bit": 6, "note": "1=已取消联机停车" }
+  ]
+}

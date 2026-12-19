@@ -1,0 +1,148 @@
+{
+  "project": "galaxis-2f-full",
+  "rcsAppsettings": "../../../StandCodeSXC/StandCodeSXC/RCS.Presentation.Rest/appsettings.json",
+  "database": {
+    "refresh": "always",
+    "cells": "select w.cell_code as cell, w.f_z as tier, w.f_x as bay, w.f_y as row, cast(w.cell_Id as int) as code, nullif(w.cell_code_wms, '') as device from WCS_CELL w with (nolock) where isnull(w.cell_type, 0) <> -1 order by w.f_z, w.f_x, w.f_y",
+    "devices": "select cast(DEVICE_ID as int) as id, 't_device_main' as source, case when DEVICE_TYPE='FourWayVehicle' then 'Shuttle' else DEVICE_TYPE end as type, DEVICE_DRIVER as driver, cast(DEVICE_ID as nvarchar(20)) as name, case when DEVICE_TYPE='FourWayVehicle' and DEVICE_FLAG<>1 then 1 else 0 end as disabled, case when DEVICE_TYPE='FourWayVehicle' then json_modify(DEVICE_PARAMS, '$.server', 'Galaxis') else DEVICE_PARAMS end as params from T_DEVICE_MAIN where (DEVICE_TYPE in ('Conveyor','Rgv')) or (DEVICE_TYPE='FourWayVehicle' and DEVICE_DRIVER='FourWayVehicleGalaxisDriver') order by id",
+    "routes": "select cast(ROUTE_START as int) as start, cast(ROUTE_END as int) as dst from T_DEVICE_ROUTE where ROUTE_STATUS=1"
+  },
+  "devices": "devices.json",
+  "cells": "cells.csv",
+  "opcua": {
+    "namespaceIndex": 3,
+    "nodeTemplate": "{server}.{tag}"
+  },
+  "behaviors": [
+    {
+      "match": {
+        "type": "Conveyor"
+      },
+      "behavior": "PlcConveyor",
+      "protocol": "plc-conveyor-10b"
+    },
+    {
+      "match": {
+        "type": "Shuttle"
+      },
+      "behavior": "GalaxisShuttle",
+      "protocol": "galaxis-shuttle"
+    },
+    {
+      "match": {
+        "type": "Rgv"
+      },
+      "behavior": "PlcRgv",
+      "protocol": "plc-rgv-16b"
+    }
+  ],
+  "params": {
+    "PlcConveyor": {
+      "runMs": 800
+    },
+    "GalaxisShuttle": {
+      "stepMs": 1000,
+      "actionMs": 1500,
+      "heartbeatMs": 500,
+      "lostTimeoutMs": 3000,
+      "recoverToleranceMm": 100,
+      "mmPerCell": 1000
+    },
+    "PlcRgv": {
+      "runMs": 800
+    }
+  },
+  "conveyorRoutes": [
+    "(12004,12033)",
+    "(12004,22033)",
+    "(12004,32033)",
+    "(12004,42033)",
+    "(12004,52033)",
+    "(12004,62033)",
+    "(12004,72033)",
+    "(12004,82033)",
+    "(12004,92033)",
+    "(12004,102033)",
+    "(12004,112033)",
+    "(12008,12031)",
+    "(12008,22031)",
+    "(12008,32031)",
+    "(12008,42031)",
+    "(12008,52031)",
+    "(12008,62031)",
+    "(12008,72031)",
+    "(12008,82031)",
+    "(12008,92031)",
+    "(12008,102031)",
+    "(12008,112031)",
+    "(12011,12013)",
+    "(12015,12017)",
+    "(12015,12020)",
+    "(12032,12006)",
+    "(12034,12006)",
+    "(22032,12006)",
+    "(22034,12006)",
+    "(32004,12033)",
+    "(32004,22033)",
+    "(32004,32033)",
+    "(32004,42033)",
+    "(32004,52033)",
+    "(32004,62033)",
+    "(32004,72033)",
+    "(32004,82033)",
+    "(32004,92033)",
+    "(32004,102033)",
+    "(32004,112033)",
+    "(32008,12031)",
+    "(32008,22031)",
+    "(32008,32031)",
+    "(32008,42031)",
+    "(32008,52031)",
+    "(32008,62031)",
+    "(32008,72031)",
+    "(32008,82031)",
+    "(32008,92031)",
+    "(32008,102031)",
+    "(32008,112031)",
+    "(32011,32012)",
+    "(32013,32014)",
+    "(32015,32017)",
+    "(32015,32020)",
+    "(32032,12006)",
+    "(32034,12006)",
+    "(42032,12006)",
+    "(42034,12006)",
+    "(52032,12006)",
+    "(52034,12006)",
+    "(62032,12006)",
+    "(62034,12006)",
+    "(72032,12006)",
+    "(72034,12006)",
+    "(82032,12006)",
+    "(82034,12006)",
+    "(92032,12006)",
+    "(92034,12006)",
+    "(102032,12006)",
+    "(102034,12006)",
+    "(112032,12006)",
+    "(112034,12006)"
+  ],
+  "rules": [
+    "../rules/standard.json"
+  ],
+  "start": {
+    "1001": "01-01-02",
+    "1002": "02-02-04",
+    "1003": "01-03-17",
+    "1004": "02-04-17",
+    "1005": "01-05-02",
+    "1006": "02-06-18",
+    "1007": "01-06-07",
+    "1008": "02-07-04",
+    "1009": "01-07-14",
+    "1010": "02-08-12",
+    "1011": "01-08-21",
+    "1012": "02-09-24",
+    "1013": "01-09-05"
+  }
+}

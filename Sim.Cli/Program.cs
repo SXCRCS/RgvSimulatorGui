@@ -31,7 +31,11 @@ try
         throw new InvalidDataException("The OPC listener cannot share the Galaxis backend port.");
     VerifyFormalConveyorScope(plans);
     foreach (var plan in plans)
-        Console.WriteLine($"Configuration accepted: {Path.GetFileName(plan.Project.FilePath)}; {plan.Cars.Length} Galaxis, {plan.Belts.Sum(x => x.Count())} conveyor(s) from RCS database, {plan.Project.Devices.Count(x => x.Behavior == null)} device record(s) without a simulator behavior, {plan.Project.Warnings.Count} warning(s).");
+    {
+        Console.WriteLine($"Configuration accepted: {Path.GetFileName(plan.Project.FilePath)}; {plan.Cars.Length} Galaxis, {plan.Belts.Sum(x => x.Count())} conveyor(s), {plan.Project.Devices.Count(x => x.Behavior == "PlcRgv")} PlcRgv from RCS database, {plan.Project.Devices.Count(x => x.Behavior == null)} device record(s) without a simulator behavior, {plan.Project.Warnings.Count} warning(s).");
+        foreach (var warning in plan.Project.Warnings)
+            Console.WriteLine($"  warning: {warning}");
+    }
     foreach (var plan in plans.Where(p => p.Cars.Length != 0))
         Log($"Galaxis shelf stock initialized: {plan.LoadedShelfCount} occupied cell(s) from the RCS database and project layout.");
     if (args[0] == "--check") return 0;
@@ -101,7 +105,7 @@ static Plan Load(string path)
         throw new InvalidDataException($"RCS project load failed or used a fallback snapshot ({project.Errors.Count} validation error(s), {project.Warnings.Count} warning(s)). Check the selected profile and the read-only DB config.");
     var devices = project.Devices.Where(x => x.Behavior != null).ToArray();
     if (devices.Length == 0) throw new InvalidDataException("The RCS project selected no configured devices.");
-    var unsupported = devices.Where(x => x.Behavior is not ("GalaxisShuttle" or "PlcConveyor"))
+    var unsupported = devices.Where(x => x.Behavior is not ("GalaxisShuttle" or "PlcConveyor" or "PlcRgv"))
         .Select(x => x.Behavior).Distinct().Order().ToArray();
     if (unsupported.Length > 0)
         throw new InvalidDataException("No Linux host is configured for project behavior(s): " + string.Join(", ", unsupported) + ". No device was started.");
@@ -119,6 +123,15 @@ static Plan Load(string path)
             .GroupBy(d => d.Node, StringComparer.OrdinalIgnoreCase).Where(g => g.Count() != 1).ToArray();
         if (duplicates.Length > 0)
             throw new InvalidDataException($"OPC port {port.Key} has {duplicates.Length} shared node name(s) across {duplicates.SelectMany(g => g).Select(x => x.Id).Distinct().Count()} devices; these are not independent targets and will not be started.");
+    }
+    foreach (var d in devices.Where(x => x.Behavior == "PlcRgv"))
+    {
+        if (project.OpcNamespace != 3 || string.IsNullOrWhiteSpace(d.ReadNode) || string.IsNullOrWhiteSpace(d.WriteNode)
+            || ProtocolCatalog.Current.Find(d.Protocol) == null)
+            throw new InvalidDataException($"PlcRgv {d.Id} does not have the expected RCS namespace, protocol or configured OPC nodes.");
+        var addr = Endpoint(d.Endpoint, true);
+        if (!lanes.Any(g => g.Key == addr.Port))
+            throw new InvalidDataException($"PlcRgv {d.Id} is on OPC port {addr.Port} but no PlcConveyor shares that port; hang it on the conveyor OPC server.");
     }
     var occupied = new HashSet<int>();
     var cars = devices.Where(d => d.Behavior == "GalaxisShuttle").Select(d =>
@@ -260,23 +273,102 @@ static void StartGalaxis(SimProject project, Car c, GalaxisShelfStock stock, Sta
         AcceptHoldMs = Math.Max(beat * 2, 600), MmPerCell = mm,
         RecoverToleranceMm = Math.Clamp(Number(p, "recoverToleranceMm", 100), 0, 60000)
     };
+    // When conveyors share this process/world, station cells (cell.device) put/take on PlcConveyor instead of plain shelf stock.
+    if (project.World != null && project.Map != null)
+    {
+        device.TryStationPut = cell =>
+        {
+            // Galaxis SwapXY car cell: X=row, Y=bay, Z=tier → map (tier,bay,row)
+            if (!project.Map.TryGetCell(cell.Z, cell.Y, cell.X, out var mapCell) || mapCell.Device is not int portId)
+                return false;
+            var handle = project.World.Find(portId);
+            if (handle == null || handle.Kind != DeviceKind.Conveyor) return false;
+            bool ok = false;
+            handle.Mutate(b =>
+            {
+                if (b is not PlcConveyor belt || !belt.CanTake(DeviceKind.Car)) return;
+                belt.TakeCargo(new Cargo { Destination = portId, Instruction = 1, Action = 1 }, DeviceKind.Car, afterTransfer: false);
+                stock.Clear(cell);
+                ok = true;
+            });
+            return ok;
+        };
+        device.TryStationTake = cell =>
+        {
+            if (!project.Map.TryGetCell(cell.Z, cell.Y, cell.X, out var mapCell) || mapCell.Device is not int portId)
+                return null;
+            var handle = project.World.Find(portId);
+            if (handle == null || handle.Kind != DeviceKind.Conveyor) return null;
+            bool? took = null;
+            handle.Mutate(b =>
+            {
+                if (b is not PlcConveyor belt) return;
+                if (!belt.CanGive(DeviceKind.Car)) { took = false; return; }
+                belt.GiveCargo(DeviceKind.Car);
+                stock.Clear(cell);
+                took = true;
+            });
+            return took;
+        };
+    }
     if (!device.TrySetPosition(c.Cell)) throw new InvalidDataException($"Galaxis {c.Device.Id} rejected its configured starting cell.");
     var host = new TcpDeviceHost<GalaxisShuttle>(c.Device.Id, ProtocolCatalog.Current.Find(c.Device.Protocol),
         device, c.Link.DnsSafeHost, c.Link.Port, SimClock.Shared, Log, project.Name, c.Wire)
-    { HeartbeatMs = beat, LostTimeoutMs = Math.Clamp(Number(p, "lostTimeoutMs", 3000), 500, 600000) };
+    { HeartbeatMs = beat, LostTimeoutMs = Math.Clamp(Number(p, "lostTimeoutMs", 3000), 500, 600000), World = project.World };
     stops.Push(host.Dispose);
     host.Start();
+    project.World?.Register(host);
+    stops.Push(() => project.World?.Unregister(c.Device.Id));
 }
 
 static async Task StartOpc(SimProject p, IGrouping<int, ProjectDevice> port, Stack<Action> stops)
 {
-    var devices = port.Select(d => new PlcConveyor
+    var devices = port.Select(d =>
     {
-        DeviceId = d.Id, Server = d.Server, ReadTag = d.Params["readTag"].GetValue<string>(), WriteTag = d.Params["writeTag"].GetValue<string>(),
-        NodeTemplate = d.NodeTemplate ?? Kean.Tools.RgvSimulatorGui.Transport.OpcNodeName.Legacy,
-        Table = ProtocolCatalog.Current.Find(d.Protocol),
-        RunMs = Math.Clamp(Number(p.ParamsOf("PlcConveyor"), "runMs", 1500), 250, 60000)
+        int next = 0;
+        if (d.Params.TryGetPropertyValue("next", out var nextNode) && int.TryParse(nextNode?.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var fromParams))
+            next = fromParams;
+        else if (p.Routes != null && !p.Routes.IsEmpty)
+        {
+            // Prefer a unique outbound neighbor from conveyorRoutes when params.next is absent.
+            var outs = p.Routes.Neighbors(d.Id).Select(n => n.After).Where(a => a != 0).Distinct().ToArray();
+            if (outs.Length == 1) next = outs[0];
+        }
+        return new PlcConveyor
+        {
+            DeviceId = d.Id, Server = d.Server, ReadTag = d.Params["readTag"].GetValue<string>(), WriteTag = d.Params["writeTag"].GetValue<string>(),
+            NodeTemplate = d.NodeTemplate ?? Kean.Tools.RgvSimulatorGui.Transport.OpcNodeName.Legacy,
+            Table = ProtocolCatalog.Current.Find(d.Protocol),
+            Next = next,
+            Project = p.Name,
+            RunMs = Math.Clamp(Number(p.ParamsOf("PlcConveyor"), "runMs", 1500), 250, 60000)
+        };
     }).ToList();
+    // Standard 16-byte RGVs that share this OPC port (same S7 connection_1) hang as extra nodes on the conveyor server.
+    var rgvDevices = p.Devices.Where(d => d.Behavior == "PlcRgv" && Endpoint(d.Endpoint, true).Port == port.Key).ToArray();
+    var rgvHosts = new List<OpcDeviceHost<PlcRgv>>();
+    foreach (var d in rgvDevices)
+    {
+        var table = ProtocolCatalog.Current.Find(d.Protocol) ?? throw new InvalidDataException($"PlcRgv {d.Id} protocol missing.");
+        var behavior = new PlcRgv
+        {
+            DeviceId = d.Id,
+            Table = table,
+            Project = p.Name,
+            RunMs = Math.Clamp(Number(p.ParamsOf("PlcRgv"), "runMs", 800), 50, 60000),
+            Log = Log,
+            World = p.World
+        };
+        var host = new OpcDeviceHost<PlcRgv>(d.Id, table, behavior,
+            d.Server, d.Params["readTag"].GetValue<string>(), d.Params["writeTag"].GetValue<string>(),
+            SimClock.Shared, Log, p.Name, d.NodeTemplate)
+        { World = p.World };
+        rgvHosts.Add(host);
+        stops.Push(host.Dispose);
+        p.World?.Register(host);
+        stops.Push(() => p.World?.Unregister(d.Id));
+    }
+    var extra = rgvHosts.Select(h => h.Endpoint).ToList();
     var data = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
     if (string.IsNullOrWhiteSpace(data)) throw new InvalidDataException("No per-user data directory is available for OPC certificates.");
     var pki = Path.Combine(data, "RgvSimulator", "opc", port.Key.ToString(CultureInfo.InvariantCulture));
@@ -291,7 +383,7 @@ static async Task StartOpc(SimProject p, IGrouping<int, ProjectDevice> port, Sta
     await config.Validate(Opc.Ua.ApplicationType.Server);
     if (!await instance.CheckApplicationInstanceCertificate(false, 2048) || config.ApplicationUri != ConveyorOpcServer.ApplicationUriValue)
         throw new InvalidDataException("The local simulator OPC certificate could not be validated. Check its per-user certificate directory.");
-    var server = new ConveyorOpcServer(devices);
+    var server = new ConveyorOpcServer(devices, extra);
     stops.Push(server.Dispose);
     server.Start(config);
     stops.Push(server.Stop);
@@ -309,6 +401,73 @@ static async Task StartOpc(SimProject p, IGrouping<int, ProjectDevice> port, Sta
     };
     foreach (var d in devices) server.NodeManager.PushReadValue(d);
     line.Start();
+    foreach (var host in rgvHosts)
+    {
+        host.Attach(server.NodeManager);
+        Log($"PlcRgv {host.Device} attached on OPC port {port.Key} ({host.ReadNodeId})");
+    }
+    // Optional loopback control port: SIM_CONTROL_PORT=9310 enables cargo inject for headless conveyor verification.
+    if (int.TryParse(Environment.GetEnvironmentVariable("SIM_CONTROL_PORT"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var controlPort)
+        && controlPort is >= 1 and <= 65535)
+    {
+        var control = new ControlServer(controlPort, async req =>
+        {
+            var op = req["op"]?.ToString();
+            if (op == "ping") return null;
+            if (op == "status")
+            {
+                if (!int.TryParse(req["device"]?.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var statusId))
+                    return "device required";
+                var statusDev = devices.FirstOrDefault(d => d.DeviceId == statusId);
+                if (statusDev == null) return $"conveyor {statusId} not on this OPC port";
+                string snapshot = null;
+                line.Update(statusDev, () =>
+                    snapshot = $"state={statusDev.State};cargo={statusDev.HasCargo};dest={statusDev.Destination};instr={statusDev.Instruction};note={statusDev.Note};next={statusDev.Next}");
+                Log($"conveyor-status {statusId}: {snapshot}");
+                // ControlServer only returns ok/error; encode snapshot in error channel with prefix DATA:
+                return "DATA:" + snapshot;
+            }
+            if (op is not ("inject" or "ack" or "command"))
+                return $"unknown op {op}";
+            if (!int.TryParse(req["device"]?.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var id))
+                return "device required";
+            var target = devices.FirstOrDefault(d => d.DeviceId == id);
+            if (target == null) return $"conveyor {id} not on this OPC port";
+            if (op == "inject")
+            {
+                var cargoText = req["cargo"]?.ToString();
+                bool cargo = string.IsNullOrEmpty(cargoText) || cargoText is "1" or "true" or "True";
+                int dest = int.TryParse(req["destination"]?.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var dst) ? dst : id;
+                int instr = int.TryParse(req["instruction"]?.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) ? n : 1;
+                line.Update(target, () =>
+                {
+                    target.HasCargo = cargo;
+                    target.Destination = dest;
+                    target.Instruction = (ushort)Math.Clamp(instr, 0, 65535);
+                    target.Action = 1;
+                    target.State = 0;
+                    target.WaitingDownstream = false;
+                    target.Note = null;
+                });
+                return null;
+            }
+            if (op == "ack")
+            {
+                bool ok = false;
+                line.Update(target, () => ok = target.Ack());
+                return ok ? null : "not in completed state";
+            }
+            int type = int.TryParse(req["type"]?.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var t) ? t : 1;
+            int number = int.TryParse(req["number"]?.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var num) ? num : 1;
+            int destination = int.TryParse(req["destination"]?.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var destinationId) ? destinationId : target.DeviceId;
+            string reason = null;
+            line.Update(target, () => reason = target.Start(type, number, destination));
+            return reason;
+        });
+        control.Start();
+        stops.Push(control.Dispose);
+        Log($"Conveyor control listening on 127.0.0.1:{controlPort}");
+    }
 }
 
 static int Number(JsonObject root, string field, int fallback) =>

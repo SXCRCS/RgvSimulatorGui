@@ -120,6 +120,10 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
         public bool Cargo;                  // 货格模式：车上实际载货；旧模式保留手工模拟值
         // 不使用静态全局仓库，也不隐式接入现场。只有启用联动的同组仿真车共享货格。
         public GalaxisShelfStock ShelfStock { get; init; }
+        /// <summary>Optional station/conveyor bridge: return true if the drop was accepted by the port device.</summary>
+        public Func<(int X, int Y, int Z), bool> TryStationPut { get; set; }
+        /// <summary>Optional station/conveyor bridge: null = not a station cell; true/false = took or empty.</summary>
+        public Func<(int X, int Y, int Z), bool?> TryStationTake { get; set; }
         public bool HasOverhead => Cargo || (PalletStatus == 0 && ShelfStock?.Has(_cell) == true);
         private bool CanEditShelf => !IsBusy && DriveDirection == 0 && PalletStatus == 0 && !Cargo && _cell.Z == Z;
         public int Battery = 90;
@@ -650,6 +654,19 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
             }
             if (lift)
             {
+                if (TryStationTake != null)
+                {
+                    var taken = TryStationTake(cell);
+                    if (taken != null)
+                    {
+                        Cargo = !EmptyLift && taken.Value;
+                        PalletStatus = 1;
+                        if (Cargo) Raised?.Invoke("lift", CellCode);
+                        else _log($"穿梭板{DeviceId} 托板已升，站台口未取到货物");
+                        Complete(ResultDone);
+                        return;
+                    }
+                }
                 Cargo = !EmptyLift && ShelfStock.TryTake(cell);
                 PalletStatus = 1;
                 // 保留原空顶信号：动作完成不等于取得货物，不广播物料移交。
@@ -659,6 +676,14 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
             else
             {
                 bool carried = Cargo;
+                if (carried && TryStationPut != null && TryStationPut(cell))
+                {
+                    PalletStatus = 0;
+                    Cargo = false;
+                    Raised?.Invoke("lower", CellCode);
+                    Complete(ResultDone);
+                    return;
+                }
                 if (carried && !ShelfStock.TryPut(cell))
                 {
                     Warn("普通货格演练：目标已有货，货物留在车上");

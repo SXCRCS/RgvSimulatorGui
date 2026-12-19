@@ -24,5 +24,11 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
         {
             lock (_occupied) return _occupied.Add(cell);
         }
+
+        /// <summary>Clear a cell without requiring it to be occupied (station/conveyor take-away).</summary>
+        public bool Clear((int X, int Y, int Z) cell)
+        {
+            lock (_occupied) return _occupied.Remove(cell);
+        }
     }
 }
