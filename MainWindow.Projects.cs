@@ -178,7 +178,7 @@ namespace Kean.Tools.RgvSimulatorGui
             }
         }
 
-        /// <summary>选择框里一行：目录名 + project.json 里的项目名 + 连的 RCS（appsettings 上两级目录名）；读不了只写目录名</summary>
+        /// <summary>选择框里一行：目录名 + project.json 的 description（没有时写项目名）+ 连的 RCS（appsettings 上两级目录名）；读不了只写目录名</summary>
         private static string DescribeProject(string folder, string path)
         {
             try
@@ -189,9 +189,14 @@ namespace Kean.Tools.RgvSimulatorGui
                     AllowTrailingCommas = true
                 });
                 string name = (string)root?["project"];
+                string description = (string)root?["description"];
                 string rcs = ((string)root?["rcsAppsettings"])?.Replace('\\', '/').Split('/').Reverse().Skip(2).FirstOrDefault();
                 var parts = new List<string>();
-                if (!string.IsNullOrWhiteSpace(name) && !string.Equals(name, folder, StringComparison.OrdinalIgnoreCase))
+                if (!string.IsNullOrWhiteSpace(description))
+                {
+                    parts.Add(description);
+                }
+                else if (!string.IsNullOrWhiteSpace(name) && !string.Equals(name, folder, StringComparison.OrdinalIgnoreCase))
                 {
                     parts.Add($"项目名 {name}");
                 }
@@ -255,6 +260,7 @@ namespace Kean.Tools.RgvSimulatorGui
             StopCars();
             StopHffl();
             StopGalaxis();
+            StopSingleShuttles();
             StopHoists();
             StopConveyors();
             StopModbusHandshakes();
@@ -281,7 +287,7 @@ namespace Kean.Tools.RgvSimulatorGui
             foreach (var project in Projects)
             {
                 var devices = project.Devices.Where(d => d.Behavior != null).ToList();
-                int before = _cars.Count + _hoists.Count + _conveyors.Count + _hfflCars.Count + _galaxisCars.Count + ElevatorCount() + PassiveCount() + AllHandshakes().Count();
+                int before = _cars.Count + _hoists.Count + _conveyors.Count + _hfflCars.Count + _galaxisCars.Count + _singleShuttles.Count + ElevatorCount() + PassiveCount() + AllHandshakes().Count();
                 var usedCells = new HashSet<Cell>();
                 var modbusMappings = new List<string>();
                 Cell cursor = null;
@@ -330,6 +336,7 @@ namespace Kean.Tools.RgvSimulatorGui
                 {
                     var passives = BuildPassives(project, port.Where(d => d.Behavior == "Passive"));
                     var handshakes = port.Where(d => d.Behavior == ProtocolCatalog.HandshakeName).Select(d => BuildOpcHandshake(project, d)).Where(h => h != null).ToList();
+                    var shuttles = port.Where(d => d.Behavior == "SingleShuttle").Select(d => BuildSingleShuttleHost(project, d)).ToList();
                     var conveyors = port.Where(d => d.Behavior == "PlcConveyor").ToList();
                     var elevators = ElevatorHosts.Build(project, port, Log);
                     if (conveyors.Count > 0)
@@ -354,6 +361,7 @@ namespace Kean.Tools.RgvSimulatorGui
                             .Concat(handshakes.Select(h => h.Endpoint))
                             .Concat(rgvs.Select(h => h.Endpoint))
                             .Concat(elevators.SelectMany(h => h.Endpoints))
+                            .Concat(shuttles.Select(s => s.Endpoint))
                             .ToList();
                         var group = await StartConveyorGroupAsync(project, project.Name, project.Name, port.Key, template, runMs, extra);
                         if (group == null)
@@ -369,6 +377,7 @@ namespace Kean.Tools.RgvSimulatorGui
                             {
                                 host.Dispose();
                             }
+                            DetachSingleShuttles(shuttles);
                             continue;
                         }
                         group.Passives.AddRange(passives);
@@ -387,6 +396,13 @@ namespace Kean.Tools.RgvSimulatorGui
                             host.Attach(group.Server.NodeManager);
                             project.World?.Register(host);
                             Log($"[{project.Name}] PlcElevator {host.Device} 已挂到输送线 OPC 端口 {port.Key}（{host.ReadNodeId}，{host.WriteEndpoints.Count} 个单字节写节点）");
+                        }
+                        group.SingleShuttles.AddRange(shuttles);
+                        AttachSingleShuttles(shuttles, group.Server.NodeManager, project, project.Name);
+                        if (shuttles.Count > 0)
+                        {
+                            Log($"[{project.Name}] 单工位穿梭车已挂载到输送线 PLC（{group.Endpoint}，ns={group.Namespace}）："
+                                + string.Join("、", shuttles.Select(s => $"{s.Device}({s.ReadTag}, X={s.Behavior.Position}mm)")));
                         }
                         continue;
                     }
@@ -409,7 +425,7 @@ namespace Kean.Tools.RgvSimulatorGui
                         cars.Add(new OpcDeviceHost<ShicangRgv>(device.Id, TableOf(device) ?? ShicangTable, car, device.Server,
                             (string)device.Params["readTag"], (string)device.Params["writeTag"], SimClock.Shared, Log, project.Name, device.NodeTemplate));
                     }
-                    await StartOpcGroupAsync(project, project.Name, port.Key, cars, passives, handshakes, elevators);
+                    await StartOpcGroupAsync(project, project.Name, port.Key, cars, passives, handshakes, elevators, shuttles);
                 }
 
                 // GALAXIS 穿梭板：TCP 设备不走监听，车是客户端去连 RCS；初始坐标优先取 start（货位编码 层-列-排）
@@ -483,7 +499,7 @@ namespace Kean.Tools.RgvSimulatorGui
                     GalaxisCountBox.Text = galaxisProjectCount.ToString();
                 }
 
-                int built = _cars.Count + _hoists.Count + _conveyors.Count + _hfflCars.Count + _galaxisCars.Count + ElevatorCount() + PassiveCount() + AllHandshakes().Count() - before;
+                int built = _cars.Count + _hoists.Count + _conveyors.Count + _hfflCars.Count + _galaxisCars.Count + _singleShuttles.Count + ElevatorCount() + PassiveCount() + AllHandshakes().Count() - before;
                 Log($"[{project.Name}] 已按配置建好 {built} 台（设备清单里要模拟的 {devices.Count} 台；被动设备按读节点合并）");
             }
             if (_cars.Count > 0 && CarGrid.SelectedIndex < 0)

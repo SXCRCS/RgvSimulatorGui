@@ -155,6 +155,7 @@ namespace Kean.Tools.RgvSimulatorGui.World
 
             // 先找 RCS 的 appsettings（监听端点、库连接都从它来），再从库读地图和设备清单（读不到用快照）
             var connections = LoadConnections(folder, (string)root["rcsAppsettings"]);
+            MergeFallbackEndpoints(connections, root["fallbackEndpoints"] as JsonObject);
             string cellsPath = Resolve(folder, (string)root["cells"] ?? "cells.csv");
             string devicesPath = Resolve(folder, (string)root["devices"] ?? "devices.json");
             ReadDatabase(root["database"] as JsonObject, folder, cellsPath, devicesPath, offline, readDatabase);
@@ -451,6 +452,32 @@ namespace Kean.Tools.RgvSimulatorGui.World
                 }
             }
             return result;
+        }
+
+        /// <summary>project.json 可选的 fallbackEndpoints（与 appsettings 的 Connections 同结构）：仅当 appsettings 未配置该 server 时兜底</summary>
+        private void MergeFallbackEndpoints(Dictionary<(string Kind, string Server), string> connections, JsonObject fallback)
+        {
+            if (fallback == null)
+            {
+                return;
+            }
+            foreach (var (kind, section) in fallback)
+            {
+                if (section is not JsonObject servers)
+                {
+                    continue;
+                }
+                foreach (var (server, address) in servers)
+                {
+                    if (address is JsonValue value && value.TryGetValue(out string text) && !string.IsNullOrWhiteSpace(text))
+                    {
+                        if (connections.TryAdd((kind, server), text))
+                        {
+                            Warnings.Add($"appsettings 未启用 Connections:{kind}:{server}，已按 project.json 的 fallbackEndpoints 兜底为 {text}");
+                        }
+                    }
+                }
+            }
         }
 
         private ProjectDevice Match((int Id, string Type, JsonObject Params) device, List<JsonObject> behaviors,

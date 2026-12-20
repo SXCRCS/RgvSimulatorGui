@@ -48,6 +48,7 @@ namespace Kean.Tools.RgvSimulatorGui
             public readonly List<OpcDeviceHost<Handshake>> Handshakes = new();   // 同一台 PLC 上的握手型设备（合肥提升机）
             public readonly List<OpcDeviceHost<PlcRgv>> Rgvs = new();           // 同一台 PLC 上的 16 字节穿梭车
             public readonly List<OpcByteHost<PlcElevator>> Elevators = new();   // 同一台 PLC 上的标准提升机（DB2 整块读、DB1 单字节写）
+            public readonly List<OpcDeviceHost<SingleShuttle>> SingleShuttles = new(); // 同一台 PLC 上的单工位穿梭车（11001 / 31001）
         }
 
         private ConveyorGroup GroupOf(PlcConveyor device) => _conveyorGroups.FirstOrDefault(g => g.Devices.Contains(device));
@@ -103,6 +104,7 @@ namespace Kean.Tools.RgvSimulatorGui
             WirePicker(ConveyorPicker, ConveyorGrid);
             InitHffl();                         // OPC 四向车页（MainWindow.Hffl.cs）
             InitGalaxis();                      // 穿梭板 TCP 页（MainWindow.Galaxis.cs）
+            InitSingleShuttle();                // 单工位穿梭车页（MainWindow.SingleShuttle.cs）
             CarGrid.SelectionChanged += OnSelectionChanged;
             _timer.Tick += (_, __) => OnTick();
             BuildSchemePicker();
@@ -140,6 +142,7 @@ namespace Kean.Tools.RgvSimulatorGui
                 StopCars();
                 StopHffl();
                 StopGalaxis();
+                StopSingleShuttles();
                 StopHoists();
                 StopConveyors();
             };
@@ -204,6 +207,7 @@ namespace Kean.Tools.RgvSimulatorGui
             RefreshConveyorRows();
             TickHffl();
             TickGalaxis();
+            TickSingleShuttle();
             SampleRates();
             RefreshNavStatus();
             RefreshDashboard();
@@ -219,7 +223,7 @@ namespace Kean.Tools.RgvSimulatorGui
         /// <summary>任何一类设备还在跑就保持定时器；全停了才停</summary>
         private void UpdateTimer()
         {
-            bool any = _cars.Count > 0 || _hoists.Count > 0 || _conveyorGroups.Count > 0 || _opcGroups.Count > 0 || _galaxisHosts.Count > 0;
+            bool any = _cars.Count > 0 || _hoists.Count > 0 || _conveyorGroups.Count > 0 || _opcGroups.Count > 0 || _galaxisHosts.Count > 0 || _shuttleGroups.Count > 0 || _singleShuttles.Count > 0;
             if (any && !_timer.IsEnabled)
             {
                 _timer.Start();
@@ -250,6 +254,7 @@ namespace Kean.Tools.RgvSimulatorGui
                 : "设备表：按上面的参数生成（标签 = DB{写DB}.{偏移}，每台 10 字节）";
             RefreshHfflStatus();
             RefreshGalaxisStatus();
+            RefreshSingleShuttleStatus();
             UpdateTimer();
             RefreshNavStatus();
             RefreshDashboard();
@@ -264,6 +269,7 @@ namespace Kean.Tools.RgvSimulatorGui
                 : Summary(_hoists.Count, _hoists.Count(h => h.IsConnected), _hoists.Select(h => h.Port));
             RefreshHfflNavStatus();
             RefreshGalaxisNavStatus();
+            RefreshSingleShuttleNavStatus();
             RefreshNavLeds();
             var worlds = Worlds().ToList();
             RuleNavStatus.Text = worlds.Count == 0 ? "未启用" : $"{worlds.Sum(w => w.Engine.Rules.Rules.Count)} 条规则 · {worlds.Sum(w => w.Engine.Instances.Count)} 个实例";
@@ -315,6 +321,7 @@ namespace Kean.Tools.RgvSimulatorGui
             CarPage.Visibility = page == "car" ? Visibility.Visible : Visibility.Collapsed;
             HfflPage.Visibility = page == "hffl" ? Visibility.Visible : Visibility.Collapsed;
             GalaxisPage.Visibility = page == "galaxis" ? Visibility.Visible : Visibility.Collapsed;
+            ShuttlePage.Visibility = page == "shuttle" ? Visibility.Visible : Visibility.Collapsed;
             HoistPage.Visibility = page == "hoist" ? Visibility.Visible : Visibility.Collapsed;
             ConveyorPage.Visibility = page == "conveyor" ? Visibility.Visible : Visibility.Collapsed;
             FieldPage.Visibility = page == "fields" ? Visibility.Visible : Visibility.Collapsed;
@@ -355,7 +362,7 @@ namespace Kean.Tools.RgvSimulatorGui
             {
                 return;
             }
-            bool hasOps = _page is "car" or "hffl" or "galaxis";
+            bool hasOps = _page is "car" or "hffl" or "galaxis" or "shuttle";
             bool showOps = hasOps && _preferOps;
             _syncingTabs = true;
             TabOps.Visibility = hasOps ? Visibility.Visible : Visibility.Collapsed;
@@ -366,6 +373,7 @@ namespace Kean.Tools.RgvSimulatorGui
             OpsPanel.Visibility = _page == "car" ? Visibility.Visible : Visibility.Collapsed;
             HfflOpsPanel.Visibility = _page == "hffl" ? Visibility.Visible : Visibility.Collapsed;
             GalaxisOpsPanel.Visibility = _page == "galaxis" ? Visibility.Visible : Visibility.Collapsed;
+            ShuttleOpsPanel.Visibility = _page == "shuttle" ? Visibility.Visible : Visibility.Collapsed;
             LogBox.Visibility = showOps ? Visibility.Collapsed : Visibility.Visible;
             LogTools.Visibility = showOps ? Visibility.Collapsed : Visibility.Visible;
             if (!showOps && AutoScrollToggle.IsChecked == true)
@@ -686,6 +694,7 @@ namespace Kean.Tools.RgvSimulatorGui
                 ? $"车 {car.Device} · 货位 {car.CellCode} · 码值 {car.Location} · {car.Ip}:{car.Port}"
                 : "选中车操作（先在上表选中一行）";
             RefreshHfflOpsTitle();
+            RefreshSingleShuttleOpsTitle();
         }
 
         private void OnSetPositionClick(object sender, RoutedEventArgs e)
@@ -1001,6 +1010,7 @@ namespace Kean.Tools.RgvSimulatorGui
                     host.World?.Unregister(host.Device);
                     host.Dispose();
                 }
+                DetachSingleShuttles(group.SingleShuttles);
             }
             _conveyorGroups.Clear();
             _conveyors.Clear();

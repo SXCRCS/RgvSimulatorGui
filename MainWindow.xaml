@@ -234,6 +234,15 @@
                                 </StackPanel>
                             </StackPanel>
                         </RadioButton>
+                        <RadioButton x:Name="NavShuttle" Style="{StaticResource NavItem}" Tag="shuttle" Checked="OnNavChecked" ToolTip="单工位穿梭车（单叉轨道车 RGV，16 字节 OPC UA：DB1 下行 / DB2 上行，11001 / 31001）">
+                            <StackPanel Orientation="Horizontal">
+                                <Ellipse x:Name="ShuttleNavLed" Style="{StaticResource NavLed}"/>
+                                <StackPanel Margin="10,0,0,0">
+                                    <TextBlock Text="单工位穿梭车" Style="{StaticResource NavTitle}"/>
+                                    <TextBlock x:Name="ShuttleNavStatus" Text="未启动" Style="{StaticResource NavStatus}"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </RadioButton>
                         <RadioButton x:Name="NavHoist" Style="{StaticResource NavItem}" Tag="hoist" Checked="OnNavChecked">
                             <StackPanel Orientation="Horizontal">
                                 <Ellipse x:Name="HoistNavLed" Style="{StaticResource NavLed}"/>
@@ -968,6 +977,151 @@
                             </DockPanel>
                         </Border>
                     </Grid>
+                </Grid>
+
+                <!-- ================= 单工位穿梭车（16 字节 OPC UA） ================= -->
+                <Grid x:Name="ShuttlePage" Grid.Row="0" Visibility="Collapsed">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+
+                    <DockPanel Grid.Row="0" Margin="4,4,0,14">
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0,0,0">
+                            <ui:Button x:Name="ShuttleStartBtn" Content="独立启动 11001/31001" Appearance="Primary" Icon="{ui:SymbolIcon Play24}" Margin="0,0,8,0"
+                                       Click="OnShuttleStartClick" ToolTip="独立起一台 OPC UA 服务器挂载 11001 与 31001（已通过 standard-plc 项目与输送线共用同端口时无需重复启动）"/>
+                            <ui:Button x:Name="ShuttleStopBtn" Content="停止独立实例" Icon="{ui:SymbolIcon Stop24}" IsEnabled="False"
+                                       Click="OnShuttleStopClick" ToolTip="停掉手动独立启动的单工位穿梭车 OPC 服务器（不影响随项目加载的实例）"/>
+                        </StackPanel>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Text="单工位穿梭车" Style="{StaticResource PageTitle}"/>
+                            <TextBlock Style="{StaticResource PageSubtitle}"
+                                       Text="OPC UA 16 字节协议（DB1 下行 / DB2 上行）· 标准四向车 1F 11001（DB.0）与 3F 31001（DB.306）· 连续 mm 测距 + 输送线货位联动"/>
+                        </StackPanel>
+                    </DockPanel>
+
+                    <ItemsControl x:Name="ShuttleKpis" Grid.Row="1" Style="{StaticResource KpiStrip}"/>
+
+                    <ui:CardExpander Grid.Row="2" Margin="0,0,0,10" Icon="{ui:SymbolIcon Options24}" ContentPadding="16,12,16,6">
+                        <ui:CardExpander.Header>
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="运行参数与独立启动配置" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                <TextBlock Margin="14,0,0,0" Style="{StaticResource Hint}">
+                                    <TextBlock.Text>
+                                        <MultiBinding StringFormat="端口 {0} · {1} · 车速 {2} mm/s · 叉动作 {3} ms · 上报步进 {4} mm">
+                                            <Binding ElementName="ShuttlePortBox" Path="Text"/>
+                                            <Binding ElementName="ShuttleServerBox" Path="Text"/>
+                                            <Binding ElementName="ShuttleSpeedBox" Path="Text"/>
+                                            <Binding ElementName="ShuttleForkMsBox" Path="Text"/>
+                                            <Binding ElementName="ShuttleStepMmBox" Path="Text"/>
+                                        </MultiBinding>
+                                    </TextBlock.Text>
+                                </TextBlock>
+                            </StackPanel>
+                        </ui:CardExpander.Header>
+                        <WrapPanel>
+                            <StackPanel Style="{StaticResource Field}">
+                                <TextBlock Text="OPC 端口" Style="{StaticResource FieldCaption}"/>
+                                <ui:TextBox x:Name="ShuttlePortBox" Width="88" Text="55101" ClearButtonEnabled="False"/>
+                            </StackPanel>
+                            <StackPanel Style="{StaticResource Field}">
+                                <TextBlock Text="连接名 (server)" Style="{StaticResource FieldCaption}"/>
+                                <ui:TextBox x:Name="ShuttleServerBox" Width="150" Text="S7 connection_1" ClearButtonEnabled="False"/>
+                            </StackPanel>
+                            <StackPanel Style="{StaticResource Field}">
+                                <TextBlock Text="11001 读 / 写标签" Style="{StaticResource FieldCaption}"/>
+                                <StackPanel Orientation="Horizontal">
+                                    <ui:TextBox x:Name="Shuttle11001ReadBox" Width="108" Text="DB2.0,b,16" Margin="0,0,4,0" ClearButtonEnabled="False"/>
+                                    <ui:TextBox x:Name="Shuttle11001WriteBox" Width="108" Text="DB1.0,b,16" ClearButtonEnabled="False"/>
+                                </StackPanel>
+                            </StackPanel>
+                            <StackPanel Style="{StaticResource Field}">
+                                <TextBlock Text="31001 读 / 写标签" Style="{StaticResource FieldCaption}"/>
+                                <StackPanel Orientation="Horizontal">
+                                    <ui:TextBox x:Name="Shuttle31001ReadBox" Width="116" Text="DB2.306,b,16" Margin="0,0,4,0" ClearButtonEnabled="False"/>
+                                    <ui:TextBox x:Name="Shuttle31001WriteBox" Width="116" Text="DB1.306,b,16" ClearButtonEnabled="False"/>
+                                </StackPanel>
+                            </StackPanel>
+                            <StackPanel Style="{StaticResource Field}">
+                                <TextBlock Text="车速 mm/s" Style="{StaticResource FieldCaption}"/>
+                                <ui:TextBox x:Name="ShuttleSpeedBox" Width="88" Text="1500" ClearButtonEnabled="False"
+                                            LostFocus="OnShuttleParamCommit" KeyDown="OnShuttleParamKeyDown"/>
+                            </StackPanel>
+                            <StackPanel Style="{StaticResource Field}">
+                                <TextBlock Text="货叉动作 ms" Style="{StaticResource FieldCaption}"/>
+                                <ui:TextBox x:Name="ShuttleForkMsBox" Width="88" Text="1500" ClearButtonEnabled="False"
+                                            LostFocus="OnShuttleParamCommit" KeyDown="OnShuttleParamKeyDown"/>
+                            </StackPanel>
+                            <StackPanel Style="{StaticResource Field}">
+                                <TextBlock Text="上报步进 mm" Style="{StaticResource FieldCaption}"/>
+                                <ui:TextBox x:Name="ShuttleStepMmBox" Width="88" Text="50" ClearButtonEnabled="False"
+                                            LostFocus="OnShuttleParamCommit" KeyDown="OnShuttleParamKeyDown"
+                                            ToolTip="行驶期间每变化多少 mm 刷新一次 DB2 坐标（到达目标站自动精确吸附）"/>
+                            </StackPanel>
+                        </WrapPanel>
+                    </ui:CardExpander>
+
+                    <Border Grid.Row="3" Style="{StaticResource Card}" Padding="4,10,4,4">
+                        <DockPanel>
+                            <DockPanel DockPanel.Dock="Top" Margin="12,0,8,8">
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <ContentControl Content="{StaticResource EditLegendPanel}" Margin="0,0,16,0" Focusable="False"/>
+                                    <ComboBox x:Name="ShuttlePicker" Width="150" VerticalAlignment="Center" ToolTip="下拉选一台穿梭车">
+                                        <ComboBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding Device, StringFormat=穿梭车 {0}}"/>
+                                            </DataTemplate>
+                                        </ComboBox.ItemTemplate>
+                                    </ComboBox>
+                                </StackPanel>
+                                <TextBlock x:Name="ShuttleEndpointText" Text="单工位穿梭车" Style="{StaticResource Caption}" Margin="0" VerticalAlignment="Center"
+                                           ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+                            </DockPanel>
+                            <Grid>
+                                <DataGrid x:Name="ShuttleGrid" Style="{StaticResource DeviceGrid}">
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn Header="项目" Width="Auto" IsReadOnly="True" Binding="{Binding Project}" ElementStyle="{StaticResource CellMuted}"/>
+                                        <DataGridTemplateColumn Header="车号" Width="Auto" CellTemplate="{StaticResource DeviceIdCell}"/>
+                                        <DataGridTemplateColumn Header="连接" Width="Auto" CellTemplate="{StaticResource ConnPillCell}"/>
+                                        <DataGridTextColumn Header="OPC 标签" Width="Auto" IsReadOnly="True" Binding="{Binding TagSummary}" ElementStyle="{StaticResource CellMono}"/>
+                                        <DataGridTemplateColumn Header="状态" Width="Auto" CellTemplate="{StaticResource StatePillCell}"/>
+                                        <DataGridTextColumn Header="标志" Width="Auto" IsReadOnly="True" Binding="{Binding Flag}" ElementStyle="{StaticResource CellReadNum}"/>
+                                        <DataGridTextColumn Header="任务号" Width="Auto" IsReadOnly="True" Binding="{Binding TaskNo}" ElementStyle="{StaticResource CellReadNum}"/>
+                                        <DataGridTextColumn Header="指令" Width="Auto" IsReadOnly="True" Binding="{Binding CommandText}" ElementStyle="{StaticResource CellRead}"/>
+                                        <DataGridTextColumn Header="目标站台" Width="Auto" IsReadOnly="True" Binding="{Binding TargetStationText}" ElementStyle="{StaticResource CellReadNum}"/>
+                                        <DataGridTextColumn Header="当前 X (mm)" Width="Auto" Binding="{Binding PositionText}" CellStyle="{StaticResource EditCell}" ElementStyle="{StaticResource CellEdit}" EditingElementStyle="{StaticResource CellEditBox}"/>
+                                        <DataGridTextColumn Header="停靠站台" Width="Auto" IsReadOnly="True" Binding="{Binding StationText}" ElementStyle="{StaticResource CellReadNum}"/>
+                                        <DataGridTemplateColumn Header="叉1载货" Width="Auto">
+                                            <DataGridTemplateColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <CheckBox Style="{StaticResource CellCheck}" IsChecked="{Binding Fork1Loaded, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                                </DataTemplate>
+                                            </DataGridTemplateColumn.CellTemplate>
+                                        </DataGridTemplateColumn>
+                                        <DataGridTextColumn Header="叉1中位" Width="Auto" IsReadOnly="True" Binding="{Binding MiddleText}" ElementStyle="{StaticResource CellRead}"/>
+                                        <DataGridTemplateColumn Width="Auto">
+                                            <DataGridTemplateColumn.Header>
+                                                <TextBlock Text="联机停车" ToolTip="勾上 = 联机停车中（DB2 字节8 .6 = 0）；不勾 = 正常（.6 = 1）"/>
+                                            </DataGridTemplateColumn.Header>
+                                            <DataGridTemplateColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <CheckBox Style="{StaticResource CellCheck}" IsChecked="{Binding OnlineStop, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                                </DataTemplate>
+                                            </DataGridTemplateColumn.CellTemplate>
+                                        </DataGridTemplateColumn>
+                                        <DataGridTextColumn Header="写入" Width="Auto" IsReadOnly="True" Binding="{Binding Writes}" ElementStyle="{StaticResource CellReadNum}"/>
+                                        <DataGridTextColumn Header="最近命令" Width="Auto" MinWidth="180" IsReadOnly="True" Binding="{Binding LastWrite}" ElementStyle="{StaticResource CellMono}"/>
+                                    </DataGrid.Columns>
+                                </DataGrid>
+                                <StackPanel x:Name="ShuttleEmptyHint" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,36,0,0" IsHitTestVisible="False">
+                                    <ui:SymbolIcon Symbol="VehicleSubway24" FontSize="40" HorizontalAlignment="Center" Foreground="{DynamicResource TextFillColorDisabledBrush}"/>
+                                    <TextBlock Text="还没有单工位穿梭车在跑：可在「设置」勾选 standard-plc 项目（与输送线共用 55101），或点右上角「独立启动 11001/31001」" Margin="0,10,0,0" Foreground="{DynamicResource TextFillColorTertiaryBrush}"/>
+                                </StackPanel>
+                            </Grid>
+                        </DockPanel>
+                    </Border>
                 </Grid>
 
                 <!-- ================= 提升机 ================= -->
@@ -1836,6 +1990,77 @@
                                                 <ui:TextBox x:Name="GalaxisFrameBox" Margin="0,0,0,6" FontFamily="Cascadia Mono, Consolas" FontSize="12" TextWrapping="Wrap" MaxHeight="72"
                                                             VerticalScrollBarVisibility="Auto" ClearButtonEnabled="False" IsReadOnly="True"
                                                             PlaceholderText="点右边「看心跳帧」/「看最近任务帧」"/>
+                                            </DockPanel>
+                                        </Grid>
+                                    </StackPanel>
+
+                                    <!-- 单工位穿梭车（16B OPC UA） -->
+                                    <StackPanel x:Name="ShuttleOpsPanel" IsEnabled="False" Visibility="Collapsed" DataContext="{Binding SelectedItem, ElementName=ShuttleGrid}">
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                            <ui:SymbolIcon Symbol="VehicleSubway24" FontSize="16" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}"/>
+                                            <TextBlock x:Name="ShuttleOpsTitle" Text="选中车操作（先在上表选中一行）" Margin="8,0,0,0" FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
+                                        </StackPanel>
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="Auto"/>
+                                                <RowDefinition Height="Auto"/>
+                                                <RowDefinition Height="Auto"/>
+                                                <RowDefinition Height="Auto"/>
+                                            </Grid.RowDefinitions>
+
+                                            <TextBlock Grid.Row="0" Grid.Column="0" Text="位置 / 模拟" Style="{StaticResource GroupLabel}"/>
+                                            <WrapPanel Grid.Row="0" Grid.Column="1" Margin="0,0,0,2">
+                                                <ui:TextBox x:Name="ShuttlePositionBox" Width="130" Margin="0,0,6,6" PlaceholderText="mm 或 站台号" ClearButtonEnabled="False"
+                                                            KeyDown="OnShuttlePositionKeyDown" ToolTip="填 mm 坐标（如 6000）或站台号（如 12004 / 32006）"/>
+                                                <ui:Button Content="设为当前位置" Icon="{ui:SymbolIcon Location24}" Margin="0,0,6,6" Click="OnShuttleSetPositionClick"/>
+                                                <Border Style="{StaticResource VSep}"/>
+                                                <ui:ToggleSwitch Content="空取" Margin="0,0,20,6" IsChecked="{Binding EmptyPick, Mode=TwoWay}"
+                                                                 ToolTip="取货完成时不置叉1载货开关（bit0）"/>
+                                                <ui:ToggleSwitch Content="下条任务故障" Margin="0,0,0,6" IsChecked="{Binding FaultNext, Mode=TwoWay}"
+                                                                 ToolTip="下条任务走到目标站后报故障 30"/>
+                                            </WrapPanel>
+
+                                            <TextBlock Grid.Row="1" Grid.Column="0" Text="手工命令" Style="{StaticResource GroupLabel}"/>
+                                            <WrapPanel Grid.Row="1" Grid.Column="1" Margin="0,0,0,2">
+                                                <ComboBox x:Name="ShuttleCmdTypeBox" Width="120" Margin="0,0,6,6" SelectedIndex="0">
+                                                    <ComboBoxItem Tag="2" Content="2 取货"/>
+                                                    <ComboBoxItem Tag="3" Content="3 送货"/>
+                                                    <ComboBoxItem Tag="7" Content="7 运动"/>
+                                                </ComboBox>
+                                                <ui:TextBox x:Name="ShuttleCmdTargetBox" Width="120" Margin="0,0,6,6" PlaceholderText="目标输送机号" ClearButtonEnabled="False"
+                                                            ToolTip="1F: 12004/12006/12008/12010/12011/12020；3F: 32004/32006/32008/32010/32011/32013/32020"/>
+                                                <ui:Button Content="下发(标志1)" Appearance="Primary" Icon="{ui:SymbolIcon Send24}" Margin="0,0,6,6" Click="OnShuttleSendClick"
+                                                           ToolTip="按 16 字节 DB1 协议拼帧写进写节点并执行"/>
+                                                <Border Style="{StaticResource VSep}"/>
+                                                <ui:Button Content="完成应答(标志2)" Tag="ack" Style="{StaticResource OpButton}" Icon="{ui:SymbolIcon Checkmark24}" Click="OnShuttleActionClick"/>
+                                                <ui:Button Content="清除故障(0→4)" Tag="reset" Style="{StaticResource OpButton}" Icon="{ui:SymbolIcon ArrowReset24}" Click="OnShuttleActionClick"/>
+                                                <ui:Button Content="中止当前" Tag="abort" Style="{StaticResource OpButton}" Icon="{ui:SymbolIcon Stop24}" Click="OnShuttleActionClick"/>
+                                            </WrapPanel>
+
+                                            <TextBlock Grid.Row="2" Grid.Column="0" Text="故障 / 停车" Style="{StaticResource GroupLabel}"/>
+                                            <WrapPanel Grid.Row="2" Grid.Column="1" Margin="0,0,0,2">
+                                                <ui:Button Content="置故障(30)" Tag="fault" Style="{StaticResource OpButton}" Appearance="Danger" Icon="{ui:SymbolIcon Warning24}" Click="OnShuttleActionClick"/>
+                                                <ui:Button Content="清故障" Tag="clear" Style="{StaticResource OpButton}" Icon="{ui:SymbolIcon Checkmark24}" Click="OnShuttleActionClick"/>
+                                                <Border Style="{StaticResource VSep}"/>
+                                                <ui:Button Content="发联机停车/取消(DB1[15])" Tag="estop" Style="{StaticResource OpButton}" Click="OnShuttleActionClick"
+                                                           ToolTip="按协议写第 15 字节：0 紧急停车 / 1 取消紧急停车"/>
+                                            </WrapPanel>
+
+                                            <TextBlock Grid.Row="3" Grid.Column="0" Text="报文" Style="{StaticResource GroupLabel}"/>
+                                            <DockPanel Grid.Row="3" Grid.Column="1">
+                                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="6,0,0,0" VerticalAlignment="Top">
+                                                    <ui:Button Content="看反馈帧(DB2)" Tag="showfeedback" Style="{StaticResource OpButton}" Click="OnShuttleActionClick"/>
+                                                    <ui:Button Content="看最近命令(DB1)" Tag="showcommand" Style="{StaticResource OpButton}" Click="OnShuttleActionClick"/>
+                                                    <ui:Button Content="写入反馈帧" Tag="loadfeedback" Style="{StaticResource OpButton}" Icon="{ui:SymbolIcon ArrowUpload24}" Margin="0,0,0,6" Click="OnShuttleActionClick"/>
+                                                </StackPanel>
+                                                <ui:TextBox x:Name="ShuttleFrameBox" Margin="0,0,0,6" FontFamily="Cascadia Mono, Consolas" FontSize="12" TextWrapping="Wrap" MaxHeight="72"
+                                                            VerticalScrollBarVisibility="Auto" ClearButtonEnabled="False"
+                                                            PlaceholderText="点右边「看反馈帧(DB2)」/「看最近命令(DB1)」，或粘 16 个逗号分隔的十进制字节"/>
                                             </DockPanel>
                                         </Grid>
                                     </StackPanel>

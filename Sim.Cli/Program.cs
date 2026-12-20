@@ -23,16 +23,16 @@ try
     var plans = args.Skip(1).Select(Load).ToArray();
     if (plans.SelectMany(x => x.Project.Devices).Where(x => x.Behavior != null).GroupBy(x => x.Id).Any(x => x.Count() != 1))
         throw new InvalidDataException("A simulated device ID is present in more than one selected project.");
-    if (plans.SelectMany(x => x.Belts).GroupBy(x => x.Key).Any(x => x.Count() != 1))
+    if (plans.SelectMany(x => x.OpcPorts).GroupBy(x => x.Key).Any(x => x.Count() != 1))
         throw new InvalidDataException("Select only one project for each configured OPC listen port.");
     if (plans.SelectMany(x => x.Cars).GroupBy(x => (x.Link.Port, x.Wire)).Any(x => x.Count() != 1))
         throw new InvalidDataException("The selected projects reuse a Galaxis wire address on the same port.");
-    if (plans.SelectMany(x => x.Belts).Select(x => x.Key).Intersect(plans.SelectMany(x => x.Cars).Select(x => x.Link.Port)).Any())
+    if (plans.SelectMany(x => x.OpcPorts).Select(x => x.Key).Intersect(plans.SelectMany(x => x.Cars).Select(x => x.Link.Port)).Any())
         throw new InvalidDataException("The OPC listener cannot share the Galaxis backend port.");
     VerifyFormalConveyorScope(plans);
     foreach (var plan in plans)
     {
-        Console.WriteLine($"Configuration accepted: {Path.GetFileName(plan.Project.FilePath)}; {plan.Cars.Length} Galaxis, {plan.Belts.Sum(x => x.Count())} conveyor(s), {plan.Project.Devices.Count(x => x.Behavior == "PlcRgv")} PlcRgv from RCS database, {plan.Project.Devices.Count(x => x.Behavior == "PlcElevator")} elevator(s), {plan.Project.Devices.Count(x => x.Behavior == null)} device record(s) without a simulator behavior, {plan.Project.Warnings.Count} warning(s).");
+        Console.WriteLine($"Configuration accepted: {Path.GetFileName(plan.Project.FilePath)}; {plan.Cars.Length} Galaxis, {plan.Belts.Sum(x => x.Count())} conveyor(s), {plan.Project.Devices.Count(x => x.Behavior == "PlcRgv")} PlcRgv from RCS database, {plan.Project.Devices.Count(x => x.Behavior == "PlcElevator")} elevator(s), {plan.Project.Devices.Count(x => x.Behavior == "SingleShuttle")} single shuttle(s), {plan.Project.Devices.Count(x => x.Behavior == null)} device record(s) without a simulator behavior, {plan.Project.Warnings.Count} warning(s).");
         foreach (var warning in plan.Project.Warnings)
             Console.WriteLine($"  warning: {warning}");
     }
@@ -54,7 +54,7 @@ try
             p.World = new SimWorld(p.Map, p.Docks, p.RuleSet, Log) { Routes = p.Routes };
             SimClock.Shared.Add(p.World.Engine.Advance);
             stops.Push(() => SimClock.Shared.Remove(p.World.Engine.Advance));
-            foreach (var port in plan.Belts)
+            foreach (var port in plan.OpcPorts)
             {
                 shutdown.Token.ThrowIfCancellationRequested();
                 await StartOpc(p, port, stops);
@@ -105,20 +105,22 @@ static Plan Load(string path)
         throw new InvalidDataException($"RCS project load failed or used a fallback snapshot ({project.Errors.Count} validation error(s), {project.Warnings.Count} warning(s)). Check the selected profile and the read-only DB config.");
     var devices = project.Devices.Where(x => x.Behavior != null).ToArray();
     if (devices.Length == 0) throw new InvalidDataException("The RCS project selected no configured devices.");
-    var unsupported = devices.Where(x => x.Behavior is not ("GalaxisShuttle" or "PlcConveyor" or "PlcRgv" or "PlcElevator"))
+    var unsupported = devices.Where(x => x.Behavior is not ("GalaxisShuttle" or "PlcConveyor" or "PlcRgv" or "PlcElevator" or "SingleShuttle"))
         .Select(x => x.Behavior).Distinct().Order().ToArray();
     if (unsupported.Length > 0)
         throw new InvalidDataException("No Linux host is configured for project behavior(s): " + string.Join(", ", unsupported) + ". No device was started.");
     if (devices.GroupBy(x => x.Id).Any(x => x.Count() != 1))
         throw new InvalidDataException("Duplicate physical device IDs in one configured project.");
-    var lanes = devices.Where(x => x.Behavior == "PlcConveyor").Select(x => (Device: x, Address: Endpoint(x.Endpoint, true)))
+    var opcDevices = devices.Where(x => x.Behavior is "PlcConveyor" or "SingleShuttle").Select(x => (Device: x, Address: Endpoint(x.Endpoint, true)))
         .GroupBy(x => x.Address.Port, x => x.Device).ToArray();
-    foreach (var port in lanes)
+    var lanes = opcDevices.SelectMany(g => g.Where(x => x.Behavior == "PlcConveyor").Select(x => (Port: g.Key, Device: x)))
+        .GroupBy(x => x.Port, x => x.Device).ToArray();
+    foreach (var port in opcDevices)
     {
         foreach (var d in port)
             if (project.OpcNamespace != 3 || string.IsNullOrWhiteSpace(d.ReadNode) || string.IsNullOrWhiteSpace(d.WriteNode)
                 || ProtocolCatalog.Current.Find(d.Protocol) == null)
-                throw new InvalidDataException($"Conveyor {d.Id} does not have the expected RCS namespace, protocol or configured OPC nodes.");
+                throw new InvalidDataException($"OPC device {d.Id} ({d.Behavior}) does not have the expected RCS namespace, protocol or configured OPC nodes.");
         var duplicates = port.SelectMany(d => new[] { (d.Id, Node: d.ReadNode), (d.Id, Node: d.WriteNode) })
             .GroupBy(d => d.Node, StringComparer.OrdinalIgnoreCase).Where(g => g.Count() != 1).ToArray();
         if (duplicates.Length > 0)
@@ -153,7 +155,7 @@ static Plan Load(string path)
         return new Car(d, Endpoint(d.Endpoint, false), wire, $"{cell.Tier}-{cell.Row}-{cell.Bay}");
     }).ToArray();
     var (stock, loadedCount) = PrepareShelfStock(project, settings, cars.Length != 0);
-    return new Plan(project, cars, lanes, formalScope, stock, loadedCount);
+    return new Plan(project, cars, lanes, opcDevices, formalScope, stock, loadedCount);
 }
 
 static (GalaxisShelfStock Stock, int Count) PrepareShelfStock(SimProject project, JsonNode settings, bool hasGalaxis)
@@ -334,7 +336,7 @@ static void StartGalaxis(SimProject project, Car c, GalaxisShelfStock stock, Sta
 
 static async Task StartOpc(SimProject p, IGrouping<int, ProjectDevice> port, Stack<Action> stops)
 {
-    var devices = port.Select(d =>
+    var devices = port.Where(d => d.Behavior == "PlcConveyor").Select(d =>
     {
         int next = 0;
         if (d.Params.TryGetPropertyValue("next", out var nextNode) && int.TryParse(nextNode?.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var fromParams))
@@ -387,8 +389,28 @@ static async Task StartOpc(SimProject p, IGrouping<int, ProjectDevice> port, Sta
         p.World?.Register(host);
         stops.Push(() => p.World?.Unregister(host.Device));
     }
+    var shuttleParams = p.ParamsOf("SingleShuttle");
+    var stationMap = SingleShuttle.ParseStations(shuttleParams);
+    var shuttleHosts = port.Where(d => d.Behavior == "SingleShuttle").Select(d =>
+    {
+        var shuttle = new SingleShuttle(d.Id, Log, stationMap)
+        {
+            World = p.World,
+            SpeedMmPerSec = Math.Clamp(Number(shuttleParams, "speedMmPerSec", 1500), 10, 50000),
+            ForkMs = Math.Clamp(Number(shuttleParams, "forkMs", 1500), 0, 60000),
+            AcceptHoldMs = Math.Clamp(Number(shuttleParams, "acceptHoldMs", 250), 0, 10000),
+            ReportStepMm = Math.Clamp(Number(shuttleParams, "reportStepMm", 50), 1, 10000)
+        };
+        if (int.TryParse(d.Params?["park"]?.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int park) && park > 0)
+            shuttle.TrySetStation(park);
+        var host = new OpcDeviceHost<SingleShuttle>(d.Id, ProtocolCatalog.Current.Find(d.Protocol) ?? ProtocolCatalog.Current.SingleShuttle,
+            shuttle, d.Server, d.Params["readTag"].GetValue<string>(), d.Params["writeTag"].GetValue<string>(),
+            SimClock.Shared, Log, p.Name, d.NodeTemplate) { World = p.World };
+        return host;
+    }).ToList();
     var extra = rgvHosts.Select(h => h.Endpoint)
         .Concat(elevatorHosts.SelectMany(h => h.Endpoints))
+        .Concat(shuttleHosts.Select(h => h.Endpoint))
         .ToList();
     var data = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
     if (string.IsNullOrWhiteSpace(data)) throw new InvalidDataException("No per-user data directory is available for OPC certificates.");
@@ -431,6 +453,12 @@ static async Task StartOpc(SimProject p, IGrouping<int, ProjectDevice> port, Sta
     {
         host.Attach(server.NodeManager);
         Log($"PlcElevator {host.Device} attached on OPC port {port.Key} ({host.ReadNodeId}, {host.WriteEndpoints.Count} byte nodes)");
+    }
+    foreach (var host in shuttleHosts)
+    {
+        stops.Push(() => { host.World?.Unregister(host.Device); host.Dispose(); });
+        host.Attach(server.NodeManager);
+        p.World?.Register(host);
     }
     // Optional loopback control port: SIM_CONTROL_PORT=9310 enables cargo inject for headless conveyor verification.
     if (int.TryParse(Environment.GetEnvironmentVariable("SIM_CONTROL_PORT"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var controlPort)
@@ -500,4 +528,4 @@ static int Number(JsonObject root, string field, int fallback) =>
     int.TryParse(root?[field]?.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) ? value : fallback;
 
 sealed record Car(ProjectDevice Device, Uri Link, byte Wire, string Cell);
-sealed record Plan(SimProject Project, Car[] Cars, IGrouping<int, ProjectDevice>[] Belts, int[] FormalConveyorScope, GalaxisShelfStock ShelfStock, int LoadedShelfCount);
+sealed record Plan(SimProject Project, Car[] Cars, IGrouping<int, ProjectDevice>[] Belts, IGrouping<int, ProjectDevice>[] OpcPorts, int[] FormalConveyorScope, GalaxisShelfStock ShelfStock, int LoadedShelfCount);

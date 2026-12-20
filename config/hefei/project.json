@@ -1,7 +1,9 @@
 // 合肥项目配置（设计文档第 6 节）。启动时按 database 段从 RCS 在用的 SQL Server 库（SSRCS_SXCHFFL）只读取地图和设备清单，
 // 读成功写快照 cells.csv / devices.json（+ snapshot.json 记时间）；库连不上或 --offline 时用快照。
 {
-  "project": "chongqing",
+  "project": "hefei",
+  // 选择项目框里显示的说明
+  "description": "合肥现场：车 13、提升机 4、输送线 75、扫码器、安全门全量",
   // 读 Connections 段（server 名 → 监听地址）和 Database:Default（库连接，账号密码只在运行时读，不抄过来）。
   // 相对本文件；在输出目录里找不到时沿上级目录找 SXC_CQ/RCS.Presentation.Rest/appsettings.json
   "rcsAppsettings": "../../../../../SXC_CQ/RCS.Presentation.Rest/appsettings.json",

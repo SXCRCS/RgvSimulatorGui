@@ -1,0 +1,31 @@
+// 单工位穿梭车（单叉轨道车 RGV）16 字节报文，OPC UA，ns=3;s={server}.{tag}。
+// 口径：《单工位穿梭车.xlsx》及标准四向车后端 RgvAbstractDriver.EncodeOutput / DecodeInput。
+{
+  "name": "single-shuttle-16b",
+  "transport": "opcua",
+  "byteOrder": "big",
+  "command":  { "node": "{server}.{writeTag}", "length": 16 },
+  "feedback": { "node": "{server}.{readTag}",  "length": 16 },
+  "commandFields": [
+    { "name": "flag",       "at": 0,  "type": "u8",  "note": "读/写标志位：0 运行应答/清故障前置，1 上位机写入新命令，2 完成应答，4 手动清除故障" },
+    { "name": "command",    "at": 1,  "type": "u8",  "note": "设备指令：2 取货，3 送货，7 运动" },
+    { "name": "taskNo",     "at": 2,  "type": "u16", "note": "任务号（1～30000，大端）" },
+    { "name": "target",     "at": 4,  "type": "u32", "note": "目标输送机号（4 字节，大端）" },
+    { "name": "palletSize", "at": 8,  "type": "u8",  "note": "备用：大小盘（1 小 2 大）" },
+    { "name": "onlineStop", "at": 15, "type": "u8",  "note": "联机停车：0 紧急停车，1 取消紧急停车" }
+  ],
+  "feedbackFields": [
+    { "name": "flag",               "at": 0, "type": "u8",  "note": "读/写标志位：1 写入数据，2 读出数据正确" },
+    { "name": "state",              "at": 1, "type": "u8",  "note": "设备状态：0 空闲，1 任务执行，2 任务完成，其他为设备故障码" },
+    { "name": "taskNo",             "at": 2, "type": "u16", "note": "任务号（1～30000，大端）" },
+    { "name": "position",           "at": 4, "type": "u32", "note": "当前 X 测距值/坐标（mm 或坐标，> 0；为 0 时调度判离线）" },
+    { "name": "fork1Loaded",        "at": 8, "type": "bit", "bit": 0, "note": "开关状态 .0：叉1载货开关" },
+    { "name": "fork2Loaded",        "at": 8, "type": "bit", "bit": 1, "note": "开关状态 .1：叉2载货开关" },
+    { "name": "fork3Loaded",        "at": 8, "type": "bit", "bit": 2, "note": "开关状态 .2：叉3载货开关" },
+    { "name": "fork1Middle",        "at": 8, "type": "bit", "bit": 3, "note": "开关状态 .3：叉1中位开关（1=中位）" },
+    { "name": "fork2Middle",        "at": 8, "type": "bit", "bit": 4, "note": "开关状态 .4：叉2中位开关" },
+    { "name": "fork3Middle",        "at": 8, "type": "bit", "bit": 5, "note": "开关状态 .5：叉3中位开关" },
+    { "name": "onlineStopCanceled", "at": 8, "type": "bit", "bit": 6, "note": "开关状态 .6：联机停车状态（0=联机停车中，1=取消联机停车）" },
+    { "name": "sensor2",            "at": 9, "type": "u8",  "note": "开关状态备用字节" }
+  ]
+}

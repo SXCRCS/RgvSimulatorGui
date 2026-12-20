@@ -36,6 +36,7 @@ namespace Kean.Tools.RgvSimulatorGui
             public readonly List<PassiveHost> Passives = new();
             public readonly List<OpcDeviceHost<Handshake>> Handshakes = new();
             public readonly List<OpcByteHost<PlcElevator>> Elevators = new();
+            public readonly List<OpcDeviceHost<SingleShuttle>> SingleShuttles = new();
         }
 
         /// <summary>四向车 OPC 服务器的身份：应用 URI 不能和车命名空间同名（同名会把它顶到 ns=1），也不和输送线服务器重名</summary>
@@ -157,15 +158,18 @@ namespace Kean.Tools.RgvSimulatorGui
         /// </summary>
         private async Task<OpcGroup> StartOpcGroupAsync(SimProject project, string label, int port,
             IReadOnlyList<OpcDeviceHost<ShicangRgv>> cars, IReadOnlyList<PassiveHost> passives, IReadOnlyList<OpcDeviceHost<Handshake>> handshakes = null,
-            IReadOnlyList<OpcByteHost<PlcElevator>> elevators = null)
+            IReadOnlyList<OpcByteHost<PlcElevator>> elevators = null,
+            IReadOnlyList<OpcDeviceHost<SingleShuttle>> shuttles = null)
         {
             passives ??= Array.Empty<PassiveHost>();
             handshakes ??= Array.Empty<OpcDeviceHost<Handshake>>();
             elevators ??= Array.Empty<OpcByteHost<PlcElevator>>();
+            shuttles ??= Array.Empty<OpcDeviceHost<SingleShuttle>>();
             var endpoints = cars.Select(h => h.Endpoint)
                 .Concat(passives.SelectMany(p => p.Endpoints))
                 .Concat(handshakes.Select(h => h.Endpoint))
                 .Concat(elevators.SelectMany(h => h.Endpoints))
+                .Concat(shuttles.Select(s => s.Endpoint))
                 .ToList();
             var server = await OpcUaFrameServer.StartAsync(HfflIdentity, port, endpoints, Log);
             if (server == null)
@@ -183,6 +187,7 @@ namespace Kean.Tools.RgvSimulatorGui
                 {
                     host.Dispose();
                 }
+                DetachSingleShuttles(shuttles);
                 RefreshStatus();
                 return null;
             }
@@ -207,7 +212,13 @@ namespace Kean.Tools.RgvSimulatorGui
                 project?.World?.Register(host);
                 Log($"PlcElevator {host.Device} 已挂到 OPC 端口 {port}（{host.ReadNodeId}，{host.WriteEndpoints.Count} 个单字节写节点）");
             }
+            group.SingleShuttles.AddRange(shuttles);
+            AttachSingleShuttles(shuttles, server.NodeManager, project, label);
             int ns = server.NodeManager.DeviceNamespaceIndex;
+            if (shuttles.Count > 0)
+            {
+                Log($"OPC {group.Endpoint}（{label}）：单工位穿梭车 {shuttles.Count} 台（{string.Join("、", shuttles.Select(s => $"{s.Device}({s.ReadTag}, X={s.Behavior.Position}mm)"))}），ns={ns}");
+            }
             if (cars.Count > 0)
             {
                 var first = cars[0];
@@ -326,6 +337,7 @@ namespace Kean.Tools.RgvSimulatorGui
                     host.World?.Unregister(host.Device);
                     host.Dispose();
                 }
+                DetachSingleShuttles(group.SingleShuttles);
                 try { group.Server.Stop(); } catch { }
             }
             _opcGroups.Clear();

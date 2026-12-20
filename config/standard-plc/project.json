@@ -1,0 +1,85 @@
+// 标准四向车 PLC 线体项目（含两台单工位穿梭车 11001 / 31001、1~11 层输送线、4 台提升机、9 台扫码器）。
+// 可与 galaxis-2f（13 台四向车 TCP 9001）同时勾选运行：两者分别占 OPC UA 55101 与 TCP 9001，互不冲突。
+// 快照优先（database.refresh = "missing"）：正常加载不连库；需从 SSRCS_SXC_NEW_TEST 重刷快照时删除 devices.json 后重新加载。
+{
+  "project": "standard-plc",
+  // 选择项目框里显示的说明
+  "description": "标准四向车·提升机 4、输送线、扫码器、单工位穿梭车 2（OPC UA 55101），配合 galaxis-2f 一起勾",
+  "rcsAppsettings": "../../../../标准四向车程序/四向车服务/RCS.Presentation.Rest/appsettings.json",
+  // 若四向车服务 appsettings.json 中 S7 connection_1 暂未取消注释，兜底监听本机 55101，方便先单独联调/测试；
+  // 取消注释后自动以 appsettings.json 里的地址为准。
+  "fallbackEndpoints": {
+    "OpcUa": {
+      "S7 connection_1": "opc.tcp://127.0.0.1:55101"
+    }
+  },
+  "database": {
+    "refresh": "missing",
+    "cells": "select w.cell_code as cell, w.f_z as tier, w.f_x as bay, w.f_y as row, cast(w.cell_Id as int) as code, nullif(w.cell_code_wms, '') as device from WCS_CELL w with (nolock) where isnull(w.cell_type, 0) <> -1 order by w.f_z, w.f_x, w.f_y",
+    "devices": "select cast(DEVICE_ID as int) as id, 't_device_main' as source, DEVICE_TYPE as type, DEVICE_DRIVER as driver, cast(null as nvarchar(100)) as name, 0 as disabled, DEVICE_PARAMS as params from T_DEVICE_MAIN with (nolock) where ISJSON(DEVICE_PARAMS) = 1 and JSON_VALUE(DEVICE_PARAMS, '$.readTag') is not null order by cast(DEVICE_ID as bigint)"
+  },
+  "cells": "cells.csv",
+  "devices": "devices.json",
+  "opcua": {
+    "namespaceIndex": 3,
+    "nodeTemplate": "{server}.{tag}"
+  },
+  "behaviors": [
+    {
+      "match": { "type": "Rgv" },
+      "behavior": "SingleShuttle",
+      "protocol": "single-shuttle-16b"
+    },
+    {
+      "match": { "type": "Elevator" },
+      "behavior": "Handshake",
+      "spec": "hefei-elevator"
+    },
+    {
+      "match": { "type": "Conveyor" },
+      "behavior": "PlcConveyor",
+      "protocol": "plc-conveyor-10b"
+    },
+    {
+      "match": { "type": "Scanner|SafetyDoor" },
+      "behavior": "Passive"
+    }
+  ],
+  "params": {
+    "SingleShuttle": {
+      "speedMmPerSec": 1500,
+      "forkMs": 1500,
+      "acceptHoldMs": 250,
+      "reportStepMm": 50,
+      // 站台号 → 沿轨连续绝对测距值（mm，全部 > 0 避开离线值 0；与前端 3d.json 布局对齐，1 格 = 1000 mm）
+      // 如后续 PLC 改为报离散列坐标（1..10），直接把这里对应值改成 1..10 并把 speedMmPerSec / reportStepMm 调小即可。
+      "stations": {
+        "12007": 2000, "12008": 2000, "12011": 2000,
+        "12014": 3000, "12015": 3000, "12020": 3000,
+        "12005": 4000, "12006": 4000,
+        "12010": 6000,
+        "12003": 7000, "12004": 7000,
+        "12001": 9000, "12002": 9000,
+        "32015": 1000, "32020": 1000,
+        "32007": 2000, "32008": 2000,
+        "32005": 4000, "32006": 4000, "32013": 4000,
+        "32003": 7000, "32004": 7000, "32011": 7000,
+        "32001": 9000, "32002": 9000, "32010": 9000
+      }
+    },
+    "PlcConveyor": {
+      "runMs": 1500
+    },
+    "hefei-elevator": {
+      "layerMs": 1500,
+      "workMs": 2000
+    }
+  },
+  "docks": [],
+  "docksFromParams": {
+    "prefix": "conveyor",
+    "side": "rack",
+    "floorTier": 1
+  },
+  "rules": [ "../rules/standard.json" ]
+}

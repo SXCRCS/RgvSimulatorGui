@@ -217,6 +217,19 @@ namespace Kean.Tools.RgvSimulatorGui
                     Set = (field, value) => SetField(host, host.Behavior, field, value)
                 });
             }
+            foreach (var vm in _singleShuttles)
+            {
+                var host = vm.Host;
+                list.Add(new FieldSource
+                {
+                    Label = $"{vm.Project} · 单工位穿梭车 {vm.Device}",
+                    Table = host.Table,
+                    CommandEcho = true,
+                    Read = () => host.Read(b => (b.FeedbackFields(), host.LastCommandFrame is { } frame ? host.Table.Command.Decode(frame) : null)),
+                    Editable = host.Behavior.EditableFields,
+                    Set = (field, value) => SetField(host, host.Behavior, field, value)
+                });
+            }
             foreach (var hoist in _hoists)
             {
                 var host = hoist.Host;

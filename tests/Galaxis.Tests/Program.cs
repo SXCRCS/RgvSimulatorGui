@@ -4,6 +4,7 @@ using System.Buffers.Binary;
 using System.Net;
 using System.Net.Sockets;
 using Kean.Tools.RgvSimulatorGui.Behaviors;
+using Kean.Tools.RgvSimulatorGui.Interactions;
 using Kean.Tools.RgvSimulatorGui.Protocol;
 using Kean.Tools.RgvSimulatorGui.Trace;
 using Kean.Tools.RgvSimulatorGui.World;
@@ -154,7 +155,7 @@ if (root != null)
     {
         var endpoint = cars[0].Endpoint;
         Check(IPEndPoint.TryParse(endpoint ?? "", out var address) && address.Port > 0 &&
-            cars.All(car => car.Endpoint == endpoint), "13 台车应解析到美光 Galaxis 监听地址");
+            cars.All(car => car.Endpoint == endpoint), "13 台车应解析到同一个 RCS Galaxis 监听地址");
         Console.WriteLine($"13 台穿梭板的 Galaxis 监听地址为 {endpoint}");
     }
     Check(cars.Select(d => d.Id).SequenceEqual(Enumerable.Range(1001, 13)), "车号应为 1001–1013");
@@ -166,6 +167,10 @@ if (root != null)
     Check(startCells.All(cell => cell.Bay <= 10), "start 的 f_x（界面 Y）不能超过地图上限 10");
     Check(startCells.Select(cell => (cell.Tier, cell.Bay, cell.Row)).Distinct().Count() == 13, "start 的 13 辆应停在不同货位");
     Console.WriteLine("galaxis-2f 配置检查通过：13 台车 1001–1013，tcpNo 1–13，start 13 个货位，Y 坐标均不超过 10。");
+
+    // 单工位穿梭车行为、16 字节协议编解码、输送线货位联动及 standard-plc / 多项目加载校验。
+    SimClock.Speed = 1;
+    CheckSingleShuttle(root);
 }
 
 if (args.Contains("--tcp"))
@@ -240,4 +245,112 @@ static async Task CheckLoopback(ProtocolTable table)
         Check(beat[22] == 0x24 ? beat[23] == 0 && Distance(beat) == 0 : beat[22] == 0x13 && beat[23] == 4, "TCP 换向与行驶");
     }
     Check(seen.SequenceEqual(new[] { 1, 2, 3, 4 }) && !device.RcsLost, "TCP 逐格扫码");
+}
+
+static void CheckSingleShuttle(string root)
+{
+    var shuttleTable = ProtocolCatalog.Current.SingleShuttle;
+    Check(shuttleTable != null && shuttleTable.Command.FrameBytes == 16 && shuttleTable.Feedback.FrameBytes == 16,
+        "single-shuttle-16b 字段表应加载且命令/反馈各 16 字节");
+
+    // 1. 构造 SimWorld，挂载输送线 12020（有货）与 12004（空）+ 单工位穿梭车 11001（停靠 12010 = 6000 mm）
+    var world = new SimWorld(null, null, null, null);
+    var conv12020 = new PlcConveyor { DeviceId = 12020, Server = "S7 connection_1", ReadTag = "DB2.176,b,10", WriteTag = "DB1.176,b,10", HasCargo = true };
+    var conv12004 = new PlcConveyor { DeviceId = 12004, Server = "S7 connection_1", ReadTag = "DB2.46,b,10", WriteTag = "DB1.46,b,10", HasCargo = false };
+    using var line = new ConveyorLine(new[] { conv12020, conv12004 }, null, null, world, null);
+    line.Start();
+
+    var rgv = new SingleShuttle(11001) { World = world, SpeedMmPerSec = 1000, ForkMs = 500, AcceptHoldMs = 200, ReportStepMm = 50 };
+    Check(rgv.TrySetStation(12010), "11001 应能停靠初始站台 12010");
+    using var host = new OpcDeviceHost<SingleShuttle>(11001, shuttleTable, rgv, "S7 connection_1", "DB2.0,b,16", "DB1.0,b,16", null, null) { World = world };
+    world.Register(host);
+
+    // 校验初始 DB2 帧（大端编码，位置=6000 > 0，bit3 叉1中位=1，bit6 取消联机停车=1）
+    var initFrame = host.BuildFrame();
+    Check(initFrame.Length == 16 && initFrame[0] == 0 && initFrame[1] == 0, "初始标志与状态应为 0");
+    Check(BinaryPrimitives.ReadUInt32BigEndian(initFrame.AsSpan(4)) == 6000, "初始位置应为 6000 mm（12010）");
+    Check((initFrame[8] & 0x07) == 0 && (initFrame[8] & 0x08) != 0 && (initFrame[8] & 0x40) != 0, "初始无货、叉1中位=1、联机停车取消=1");
+
+    // 2. 下发取货命令：DB1 标志=1, 指令=2(取货), 任务号=1001, 目标=12020(3000 mm), byte15=1
+    var pickCmd = SingleShuttle.BuildCommandFrame(shuttleTable, flag: 1, cmd: 2, taskNo: 1001, target: 12020, palletSize: 1, onlineStop: 1);
+    Check(pickCmd.Length == 16 && pickCmd[0] == 1 && pickCmd[1] == 2 && BinaryPrimitives.ReadUInt16BigEndian(pickCmd.AsSpan(2)) == 1001
+          && BinaryPrimitives.ReadUInt32BigEndian(pickCmd.AsSpan(4)) == 12020 && pickCmd[8] == 1 && pickCmd[15] == 1, "DB1 取货命令字节编码正确");
+    host.ManualCommand(pickCmd);
+    host.Advance(TimeSpan.Zero);
+    var runFrame = host.BuildFrame();
+    Check(runFrame[0] == 2 && runFrame[1] == 1 && BinaryPrimitives.ReadUInt16BigEndian(runFrame.AsSpan(2)) == 1001, "受理取货后 DB2 应报 flag=2, state=1, taskNo=1001");
+
+    // 途中连续平滑插值：1500 ms 走到 4500 mm（6000 -> 3000 走了一半）
+    host.Advance(TimeSpan.FromMilliseconds(1500));
+    var midFrame = host.BuildFrame();
+    uint midPos = BinaryPrimitives.ReadUInt32BigEndian(midFrame.AsSpan(4));
+    Check(midFrame[1] == 1 && midPos == 4500, $"运行中应连续更新坐标，期望 4500，实际 {midPos}");
+
+    // 途中收到联机停车(DB1[15]=0) → 暂停移动且 bit6 清 0；再发 1 恢复
+    host.ManualCommand(SingleShuttle.BuildCommandFrame(shuttleTable, 0, 0, 0, 0, onlineStop: 0));
+    host.Advance(TimeSpan.Zero);
+    host.Advance(TimeSpan.FromMilliseconds(500));
+    var stopFrame = host.BuildFrame();
+    Check((stopFrame[8] & 0x40) == 0 && BinaryPrimitives.ReadUInt32BigEndian(stopFrame.AsSpan(4)) == 4500, "联机停车期间 bit6=0 且位置保持冻结");
+    host.ManualCommand(SingleShuttle.BuildCommandFrame(shuttleTable, 0, 0, 0, 0, onlineStop: 1));
+    host.Advance(TimeSpan.Zero);
+    Check((host.BuildFrame()[8] & 0x40) != 0, "取消联机停车后 bit6=1");
+
+    // 再走 1500 ms 到 12020（3000 mm）进入叉取，此时叉1中位=0
+    host.Advance(TimeSpan.FromMilliseconds(1500));
+    var forkFrame = host.BuildFrame();
+    Check(forkFrame[1] == 1 && BinaryPrimitives.ReadUInt32BigEndian(forkFrame.AsSpan(4)) == 3000 && (forkFrame[8] & 0x08) == 0, "到达 12020 进入取货叉伸出，中位应为 0");
+
+    // 再过 500 ms 货叉动作完成：12020 货物被取走，车叉1载货=1、中位=1、状态=2、标志=1
+    host.Advance(TimeSpan.FromMilliseconds(500));
+    var pickDone = host.BuildFrame();
+    Check(pickDone[0] == 1 && pickDone[1] == 2 && BinaryPrimitives.ReadUInt16BigEndian(pickDone.AsSpan(2)) == 1001, "取货完成应报 flag=1, state=2");
+    Check((pickDone[8] & 0x01) != 0 && (pickDone[8] & 0x08) != 0, "取货完成后叉1载货=1、中位=1");
+    Check(!conv12020.HasCargo, "取货完成应联动清空输送线 12020 的有货位");
+
+    // 上位机应答（DB1[0]=2）→ 回空闲，保留位置与有货位
+    host.ManualCommand(SingleShuttle.BuildCommandFrame(shuttleTable, flag: 2, cmd: 0, taskNo: 0, target: 0, onlineStop: 1));
+    host.Advance(TimeSpan.Zero);
+    var afterAck = host.BuildFrame();
+    Check(afterAck[1] == 0 && BinaryPrimitives.ReadUInt16BigEndian(afterAck.AsSpan(2)) == 0 && (afterAck[8] & 0x01) != 0, "完成应答后回空闲并保持有货");
+
+    // 3. 下发送货命令到 12004（7000 mm）：4000 ms 移动 + 500 ms 放货 → 12004 有货，车无货
+    host.ManualCommand(SingleShuttle.BuildCommandFrame(shuttleTable, flag: 1, cmd: 3, taskNo: 1002, target: 12004, onlineStop: 1));
+    host.Advance(TimeSpan.Zero);
+    host.Advance(TimeSpan.FromMilliseconds(4000));
+    host.Advance(TimeSpan.FromMilliseconds(500));
+    var sendDone = host.BuildFrame();
+    Check(sendDone[1] == 2 && BinaryPrimitives.ReadUInt32BigEndian(sendDone.AsSpan(4)) == 7000 && (sendDone[8] & 0x01) == 0, "送货完成到 7000 mm 且车无货");
+    Check(conv12004.HasCargo, "送货完成应联动置输送线 12004 有货");
+    host.ManualCommand(SingleShuttle.BuildCommandFrame(shuttleTable, flag: 2, cmd: 0, taskNo: 0, target: 0, onlineStop: 1));
+    host.Advance(TimeSpan.Zero);
+
+    // 4. 故障复位（0 → 4）校验
+    rgv.SetFault(35);
+    Check(host.BuildFrame()[1] == 35, "置故障码 35 生效");
+    host.ManualCommand(SingleShuttle.BuildCommandFrame(shuttleTable, flag: 0, cmd: 0, taskNo: 0, target: 0, onlineStop: 1));
+    host.Advance(TimeSpan.Zero);
+    Check(host.BuildFrame()[1] == 35, "清故障前置 0 不直接清故障");
+    host.ManualCommand(SingleShuttle.BuildCommandFrame(shuttleTable, flag: 4, cmd: 0, taskNo: 0, target: 0, onlineStop: 1));
+    host.Advance(TimeSpan.Zero);
+    Check(host.BuildFrame()[1] == 0, "标志 4 复位回空闲");
+
+    // 5. standard-plc 项目配置与 galaxis-2f 并行多项目加载校验
+    var plcErrors = new List<string>();
+    HandshakeSpec.Current = HandshakeSpec.Load(Path.Combine(root, "config", "behaviors"), ProtocolCatalog.Current, plcErrors);
+    Check(plcErrors.Count == 0, "behaviors 加载应无错：" + string.Join("；", plcErrors));
+
+    var set = ProjectSet.Load(new[]
+    {
+        Path.Combine(root, "config", "galaxis-2f", "project.json"),
+        Path.Combine(root, "config", "standard-plc", "project.json")
+    }, offline: true);
+    Check(set.Ok, "galaxis-2f + standard-plc 同时加载应无冲突：" + string.Join("；", set.Errors));
+    var plc = set.Projects.Single(p => p.Name == "standard-plc");
+    var shuttles = plc.Devices.Where(d => d.Behavior == "SingleShuttle").ToList();
+    Check(shuttles.Count == 2 && shuttles.Select(s => s.Id).SequenceEqual(new[] { 11001, 31001 }), "standard-plc 应匹配两台单工位穿梭车 11001、31001");
+    Check(shuttles[0].ReadNode == "S7 connection_1.DB2.0,b,16" && shuttles[0].WriteNode == "S7 connection_1.DB1.0,b,16", "11001 OPC 节点名应与后端一致");
+    Check(shuttles[1].ReadNode == "S7 connection_1.DB2.306,b,16" && shuttles[1].WriteNode == "S7 connection_1.DB1.306,b,16", "31001 OPC 节点名应与后端一致");
+    Check(shuttles.All(s => s.Endpoint == "opc.tcp://127.0.0.1:55101"), "两台单工位穿梭车应解析到本机 55101 OPC 端点");
+    Console.WriteLine("单工位穿梭车 16B 协议、连续测距、联机停车、故障复位、输送线联动及 standard-plc 多项目校验全部通过。");
 }

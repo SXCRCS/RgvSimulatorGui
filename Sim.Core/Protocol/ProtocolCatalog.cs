@@ -14,7 +14,7 @@ namespace Kean.Tools.RgvSimulatorGui.Protocol
     internal sealed class ProtocolCatalog
     {
         public const string ZhishiRgvName = "zhishi-rgv-1.1", ShicangRgvName = "shicang-rgv", ZhishiHoistName = "zhishi-hoist-2.3", PlcConveyorName = "plc-conveyor-10b",
-            PlcRgvName = "plc-rgv-16b", PlcElevatorName = "plc-elevator-16b", GalaxisShuttleName = "galaxis-shuttle";
+            PlcRgvName = "plc-rgv-16b", PlcElevatorName = "plc-elevator-16b", GalaxisShuttleName = "galaxis-shuttle", SingleShuttleName = "single-shuttle-16b";
 
         /// <summary>行为类 → 它要的字段（命令区、反馈区；按字段的 as 名，没有 as 按 name）+ 传输方式 + 缺省字段表</summary>
         private static readonly Dictionary<string, (string[] Command, string[] Feedback, string Transport, string Default)> Behaviors = new(StringComparer.OrdinalIgnoreCase)
@@ -52,7 +52,13 @@ namespace Kean.Tools.RgvSimulatorGui.Protocol
                 new[] { "seqNo", "deviceNo", "taskNo", "taskType", "distance", "startX", "startY", "startZ", "endX", "endY", "endZ" },
                 new[] { "seqNo", "deviceNo", "taskNo", "taskResult", "curX", "curY", "curZ", "distance", "curBarcode", "carStatus", "palletStatus",
                         "reserveStatus", "driveDirection", "electric" },
-                "tcp", GalaxisShuttleName)
+                "tcp", GalaxisShuttleName),
+            // 单工位穿梭车（单叉轨道车 RGV，OPC UA 16 字节，DB1 下行 / DB2 上行）
+            ["SingleShuttle"] = (
+                new[] { "flag", "command", "taskNo", "target" },
+                new[] { "flag", "state", "taskNo", "position", "fork1Loaded", "fork2Loaded", "fork3Loaded",
+                        "fork1Middle", "fork2Middle", "fork3Middle", "onlineStopCanceled" },
+                "opcua", SingleShuttleName)
         };
 
         /// <summary>不用字段表的行为类（字节数取标签）</summary>
@@ -81,6 +87,7 @@ namespace Kean.Tools.RgvSimulatorGui.Protocol
         public ProtocolTable PlcRgv => Find(PlcRgvName);
         public ProtocolTable PlcElevator => Find(PlcElevatorName);
         public ProtocolTable GalaxisShuttle => Find(GalaxisShuttleName);
+        public ProtocolTable SingleShuttle => Find(SingleShuttleName);
 
         /// <summary>能给某行为类用的全部字段表（界面下拉选字段表用）</summary>
         public IEnumerable<ProtocolTable> TablesFor(string behavior) => _tables.Values.Where(t => Check(behavior, t) == null).OrderBy(t => t.Name);
