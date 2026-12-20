@@ -299,7 +299,10 @@ namespace Kean.Tools.RgvSimulatorGui
                 : _conveyors.Any(c => c.StateKind == "fault") ? "bad"
                 : _conveyors.Any(c => c.State == 1) ? "run"
                 : _conveyorGroups.Any(g => g.Server.SessionCount > 0) ? "ok" : "warn");
-            bool anyDevice = _cars.Count > 0 || _hfflCars.Count > 0 || _galaxisCars.Count > 0 || _singleShuttles.Count > 0 || _hoists.Count > 0 || _conveyorGroups.Count > 0;
+            NavLed.Set(ScannerNavLed, _scanners.Count == 0 ? "off"
+                : _scanners.Any(s => s.Flag == 1) ? "run"
+                : _scanners.Any(s => s.IsConnected) ? "ok" : "warn");
+            bool anyDevice = _cars.Count > 0 || _hfflCars.Count > 0 || _galaxisCars.Count > 0 || _singleShuttles.Count > 0 || _scanners.Count > 0 || _hoists.Count > 0 || _conveyorGroups.Count > 0;
             NavLed.Set(FieldNavLed, anyDevice ? "ok" : "off");
             var worlds = Worlds().ToList();
             NavLed.Set(RuleNavLed, worlds.Count == 0 ? "off" : worlds.Any(w => w.Engine.Instances.Count > 0) ? "run" : "ok");

@@ -665,6 +665,57 @@
     }
   },
   {
+    "id": 17001,
+    "source": "t_device_main",
+    "type": "Scanner",
+    "name": "17001",
+    "driver": "ScannerStandardDriver",
+    "disabled": false,
+    "params": {
+      "connection": "SiemensPlcConnection",
+      "server": "S7 connection_1",
+      "readTag": "DB2.876,b,30",
+      "writeTag": "DB2.876,b,30",
+      "conveyor": 12011,
+      "trigger": 1,
+      "warehouse": 1
+    }
+  },
+  {
+    "id": 17002,
+    "source": "t_device_main",
+    "type": "Scanner",
+    "name": "17002",
+    "driver": "ScannerStandardDriver",
+    "disabled": false,
+    "params": {
+      "connection": "SiemensPlcConnection",
+      "server": "S7 connection_1",
+      "readTag": "DB2.906,b,30",
+      "writeTag": "DB2.906,b,30",
+      "conveyor": 12015,
+      "trigger": 1,
+      "warehouse": 1
+    }
+  },
+  {
+    "id": 17003,
+    "source": "t_device_main",
+    "type": "Scanner",
+    "name": "17003",
+    "driver": "ScannerStandardDriver",
+    "disabled": false,
+    "params": {
+      "connection": "SiemensPlcConnection",
+      "server": "S7 connection_1",
+      "readTag": "DB2.936,b,30",
+      "writeTag": "DB2.936,b,30",
+      "conveyor": 12010,
+      "trigger": 1,
+      "warehouse": 1
+    }
+  },
+  {
     "id": 22031,
     "source": "t_device_main",
     "type": "Conveyor",
@@ -1072,6 +1123,74 @@
       "loadSensor": 1,
       "pickCoordinate": "03-09-03",
       "dropCoordinate": "03-09-02"
+    }
+  },
+  {
+    "id": 37001,
+    "source": "t_device_main",
+    "type": "Scanner",
+    "name": "37001",
+    "driver": "ScannerStandardDriver",
+    "disabled": false,
+    "params": {
+      "connection": "SiemensPlcConnection",
+      "server": "S7 connection_1",
+      "readTag": "DB2.966,b,30",
+      "writeTag": "DB2.966,b,30",
+      "conveyor": 32015,
+      "trigger": 1,
+      "warehouse": 1
+    }
+  },
+  {
+    "id": 37002,
+    "source": "t_device_main",
+    "type": "Scanner",
+    "name": "37002",
+    "driver": "ScannerStandardDriver",
+    "disabled": false,
+    "params": {
+      "connection": "SiemensPlcConnection",
+      "server": "S7 connection_1",
+      "readTag": "DB2.996,b,30",
+      "writeTag": "DB2.996,b,30",
+      "conveyor": 32013,
+      "trigger": 1,
+      "warehouse": 1
+    }
+  },
+  {
+    "id": 37003,
+    "source": "t_device_main",
+    "type": "Scanner",
+    "name": "37003",
+    "driver": "ScannerStandardDriver",
+    "disabled": false,
+    "params": {
+      "connection": "SiemensPlcConnection",
+      "server": "S7 connection_1",
+      "readTag": "DB2.1026,b,30",
+      "writeTag": "DB2.1026,b,30",
+      "conveyor": 32011,
+      "trigger": 1,
+      "warehouse": 1
+    }
+  },
+  {
+    "id": 37004,
+    "source": "t_device_main",
+    "type": "Scanner",
+    "name": "37004",
+    "driver": "ScannerStandardDriver",
+    "disabled": false,
+    "params": {
+      "connection": "SiemensPlcConnection",
+      "server": "S7 connection_1",
+      "readTag": "DB2.1056,b,30",
+      "writeTag": "DB2.1056,b,30",
+      "conveyor": 32010,
+      "trigger": 1,
+      "warehouse": 1
     }
   },
   {

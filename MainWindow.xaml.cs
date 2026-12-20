@@ -105,6 +105,7 @@ namespace Kean.Tools.RgvSimulatorGui
             InitHffl();                         // OPC 四向车页（MainWindow.Hffl.cs）
             InitGalaxis();                      // 穿梭板 TCP 页（MainWindow.Galaxis.cs）
             InitSingleShuttle();                // 单工位穿梭车页（MainWindow.SingleShuttle.cs）
+            InitScanner();                      // 扫码器页（MainWindow.Scanner.cs）
             CarGrid.SelectionChanged += OnSelectionChanged;
             _timer.Tick += (_, __) => OnTick();
             BuildSchemePicker();
@@ -208,6 +209,7 @@ namespace Kean.Tools.RgvSimulatorGui
             TickHffl();
             TickGalaxis();
             TickSingleShuttle();
+            RefreshScannerRows();
             SampleRates();
             RefreshNavStatus();
             RefreshDashboard();
@@ -223,7 +225,7 @@ namespace Kean.Tools.RgvSimulatorGui
         /// <summary>任何一类设备还在跑就保持定时器；全停了才停</summary>
         private void UpdateTimer()
         {
-            bool any = _cars.Count > 0 || _hoists.Count > 0 || _conveyorGroups.Count > 0 || _opcGroups.Count > 0 || _galaxisHosts.Count > 0 || _shuttleGroups.Count > 0 || _singleShuttles.Count > 0;
+            bool any = _cars.Count > 0 || _hoists.Count > 0 || _conveyorGroups.Count > 0 || _opcGroups.Count > 0 || _galaxisHosts.Count > 0 || _shuttleGroups.Count > 0 || _singleShuttles.Count > 0 || _scanners.Count > 0;
             if (any && !_timer.IsEnabled)
             {
                 _timer.Start();
@@ -255,6 +257,7 @@ namespace Kean.Tools.RgvSimulatorGui
             RefreshHfflStatus();
             RefreshGalaxisStatus();
             RefreshSingleShuttleStatus();
+            RefreshScannerStatus();
             UpdateTimer();
             RefreshNavStatus();
             RefreshDashboard();
@@ -270,6 +273,7 @@ namespace Kean.Tools.RgvSimulatorGui
             RefreshHfflNavStatus();
             RefreshGalaxisNavStatus();
             RefreshSingleShuttleNavStatus();
+            RefreshScannerNavStatus();
             RefreshNavLeds();
             var worlds = Worlds().ToList();
             RuleNavStatus.Text = worlds.Count == 0 ? "未启用" : $"{worlds.Sum(w => w.Engine.Rules.Rules.Count)} 条规则 · {worlds.Sum(w => w.Engine.Instances.Count)} 个实例";
@@ -322,6 +326,7 @@ namespace Kean.Tools.RgvSimulatorGui
             HfflPage.Visibility = page == "hffl" ? Visibility.Visible : Visibility.Collapsed;
             GalaxisPage.Visibility = page == "galaxis" ? Visibility.Visible : Visibility.Collapsed;
             ShuttlePage.Visibility = page == "shuttle" ? Visibility.Visible : Visibility.Collapsed;
+            ScannerPage.Visibility = page == "scanner" ? Visibility.Visible : Visibility.Collapsed;
             HoistPage.Visibility = page == "hoist" ? Visibility.Visible : Visibility.Collapsed;
             ConveyorPage.Visibility = page == "conveyor" ? Visibility.Visible : Visibility.Collapsed;
             FieldPage.Visibility = page == "fields" ? Visibility.Visible : Visibility.Collapsed;
@@ -330,6 +335,7 @@ namespace Kean.Tools.RgvSimulatorGui
             UpdateBottomPanel();
             // 切过去马上刷一次，不等下一拍定时器
             RefreshConveyorRows();
+            RefreshScannerRows();
             RefreshDashboard();
             RefreshFieldDevices();
             RefreshFieldValues();

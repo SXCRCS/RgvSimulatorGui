@@ -232,11 +232,11 @@ namespace Kean.Tools.RgvSimulatorGui
             int reportStep = Math.Clamp(ParseInt(ShuttleStepMmBox.Text, 50), 1, 10000);
 
             var project = ManualProject("SingleShuttle");
-            // 预设标准四向车两台单工位穿梭车：11001（DB2.0 / DB1.0，1F 避让位 12010）与 31001（DB2.306 / DB1.306，3F 避让位 32006）
+            // 预设标准四向车两台单工位穿梭车：11001（DB2.0 / DB1.0，1F 避让位 12010）与 31001（DB2.330 / DB1.330，3F 避让位 32006）
             var specs = new (int Id, string ReadTag, string WriteTag, int Park)[]
             {
                 (11001, (Shuttle11001ReadBox.Text ?? "DB2.0,b,16").Trim(), (Shuttle11001WriteBox.Text ?? "DB1.0,b,16").Trim(), 12010),
-                (31001, (Shuttle31001ReadBox.Text ?? "DB2.306,b,16").Trim(), (Shuttle31001WriteBox.Text ?? "DB1.306,b,16").Trim(), 32006)
+                (31001, (Shuttle31001ReadBox.Text ?? "DB2.330,b,16").Trim(), (Shuttle31001WriteBox.Text ?? "DB1.330,b,16").Trim(), 32006)
             };
 
             var hosts = new List<OpcDeviceHost<SingleShuttle>>();

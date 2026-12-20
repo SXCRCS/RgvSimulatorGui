@@ -261,6 +261,16 @@
                                 </StackPanel>
                             </StackPanel>
                         </RadioButton>
+                        <RadioButton x:Name="NavScanner" Style="{StaticResource NavItem}" Tag="scanner" Checked="OnNavChecked"
+                                     ToolTip="扫码器（被动设备，OPC UA 30 字节，DB2 读写同一节点）：输入条码后点「模拟扫码」写 b0=1">
+                            <StackPanel Orientation="Horizontal">
+                                <Ellipse x:Name="ScannerNavLed" Style="{StaticResource NavLed}"/>
+                                <StackPanel Margin="10,0,0,0">
+                                    <TextBlock Text="扫码器" Style="{StaticResource NavTitle}"/>
+                                    <TextBlock x:Name="ScannerNavStatus" Text="未启动" Style="{StaticResource NavStatus}"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </RadioButton>
                     <TextBlock Text="调试" Style="{StaticResource NavGroupLabel}"/>
                         <RadioButton x:Name="NavFields" Style="{StaticResource NavItem}" Tag="fields" Checked="OnNavChecked" ToolTip="按字段表自动列出每台在跑设备的全部字段，可手改的字段直接改">
                             <StackPanel Orientation="Horizontal">
@@ -998,7 +1008,7 @@
                         <StackPanel VerticalAlignment="Center">
                             <TextBlock Text="单工位穿梭车" Style="{StaticResource PageTitle}"/>
                             <TextBlock Style="{StaticResource PageSubtitle}"
-                                       Text="OPC UA 16 字节协议（DB1 下行 / DB2 上行）· 标准四向车 1F 11001（DB.0）与 3F 31001（DB.306）· 连续 mm 测距 + 输送线货位联动"/>
+                                       Text="OPC UA 16 字节协议（DB1 下行 / DB2 上行）· 标准四向车 1F 11001（DB.0）与 3F 31001（DB.330）· 连续 mm 测距 + 输送线货位联动"/>
                         </StackPanel>
                     </DockPanel>
 
@@ -1040,8 +1050,8 @@
                             <StackPanel Style="{StaticResource Field}">
                                 <TextBlock Text="31001 读 / 写标签" Style="{StaticResource FieldCaption}"/>
                                 <StackPanel Orientation="Horizontal">
-                                    <ui:TextBox x:Name="Shuttle31001ReadBox" Width="116" Text="DB2.306,b,16" Margin="0,0,4,0" ClearButtonEnabled="False"/>
-                                    <ui:TextBox x:Name="Shuttle31001WriteBox" Width="116" Text="DB1.306,b,16" ClearButtonEnabled="False"/>
+                                    <ui:TextBox x:Name="Shuttle31001ReadBox" Width="116" Text="DB2.330,b,16" Margin="0,0,4,0" ClearButtonEnabled="False"/>
+                                    <ui:TextBox x:Name="Shuttle31001WriteBox" Width="116" Text="DB1.330,b,16" ClearButtonEnabled="False"/>
                                 </StackPanel>
                             </StackPanel>
                             <StackPanel Style="{StaticResource Field}">
@@ -1118,6 +1128,83 @@
                                 <StackPanel x:Name="ShuttleEmptyHint" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,36,0,0" IsHitTestVisible="False">
                                     <ui:SymbolIcon Symbol="VehicleSubway24" FontSize="40" HorizontalAlignment="Center" Foreground="{DynamicResource TextFillColorDisabledBrush}"/>
                                     <TextBlock Text="还没有单工位穿梭车在跑：可在「设置」勾选 standard-plc 项目（与输送线共用 55101），或点右上角「独立启动 11001/31001」" Margin="0,10,0,0" Foreground="{DynamicResource TextFillColorTertiaryBrush}"/>
+                                </StackPanel>
+                            </Grid>
+                        </DockPanel>
+                    </Border>
+                </Grid>
+
+                <!-- ================= 扫码器（被动设备，30 字节 OPC UA） ================= -->
+                <Grid x:Name="ScannerPage" Grid.Row="0" Visibility="Collapsed">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+
+                    <DockPanel Grid.Row="0" Margin="4,4,0,14">
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Text="扫码器" Style="{StaticResource PageTitle}"/>
+                            <TextBlock Style="{StaticResource PageSubtitle}"
+                                       Text="OPC UA 30 字节（DB2 读写同一节点）· 手填条码后点「模拟扫码」写 b0=1，RCS 应答后 b0=2"/>
+                        </StackPanel>
+                    </DockPanel>
+
+                    <Border Grid.Row="1" Style="{StaticResource Card}" Padding="12,10" Margin="0,0,0,10">
+                        <WrapPanel VerticalAlignment="Center">
+                            <StackPanel Style="{StaticResource Field}">
+                                <TextBlock Text="扫码器" Style="{StaticResource FieldCaption}"/>
+                                <ComboBox x:Name="ScannerPicker" Width="240" ToolTip="下拉选一台扫码器">
+                                    <ComboBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <TextBlock Text="{Binding PickText}"/>
+                                        </DataTemplate>
+                                    </ComboBox.ItemTemplate>
+                                </ComboBox>
+                            </StackPanel>
+                            <StackPanel Style="{StaticResource Field}">
+                                <TextBlock Text="模拟条码（ASCII，最多 19 位）" Style="{StaticResource FieldCaption}"/>
+                                <ui:TextBox x:Name="ScannerBarcodeBox" Width="260" Text="PALLET001" ClearButtonEnabled="True"/>
+                            </StackPanel>
+                            <StackPanel Style="{StaticResource Field}" VerticalAlignment="Bottom">
+                                <ui:Button x:Name="ScannerScanBtn" Content="模拟扫码" Appearance="Primary" Icon="{ui:SymbolIcon Play24}"
+                                           Margin="0,0,8,0" Click="OnScannerScanClick"
+                                           ToolTip="把条码写到 DB2 第 7 字节起，并把标志 b0 置 1；主程序处理后写回应答 2"/>
+                            </StackPanel>
+                            <StackPanel Style="{StaticResource Field}" VerticalAlignment="Bottom">
+                                <ui:Button x:Name="ScannerClearBtn" Content="清空条码" Click="OnScannerClearClick"
+                                           ToolTip="条码字节清零、标志 b0 置 0"/>
+                            </StackPanel>
+                        </WrapPanel>
+                    </Border>
+
+                    <Border Grid.Row="2" Style="{StaticResource Card}" Padding="4,10,4,4">
+                        <DockPanel>
+                            <DockPanel DockPanel.Dock="Top" Margin="12,0,8,8">
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <ContentControl Content="{StaticResource EditLegendPanel}" Margin="0,0,16,0" Focusable="False"/>
+                                </StackPanel>
+                                <TextBlock x:Name="ScannerEndpointText" Text="扫码器" Style="{StaticResource Caption}" Margin="0" VerticalAlignment="Center"
+                                           ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+                            </DockPanel>
+                            <Grid>
+                                <DataGrid x:Name="ScannerGrid" Style="{StaticResource DeviceGrid}">
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn Header="项目" Width="Auto" IsReadOnly="True" Binding="{Binding Project}" ElementStyle="{StaticResource CellMuted}"/>
+                                        <DataGridTemplateColumn Header="设备号" Width="Auto" CellTemplate="{StaticResource DeviceIdCell}"/>
+                                        <DataGridTextColumn Header="连接" Width="Auto" IsReadOnly="True" Binding="{Binding ConnectionText}" ElementStyle="{StaticResource CellRead}"/>
+                                        <DataGridTextColumn Header="OPC 标签" Width="Auto" IsReadOnly="True" Binding="{Binding TagSummary}" ElementStyle="{StaticResource CellMono}"/>
+                                        <DataGridTextColumn Header="状态" Width="Auto" IsReadOnly="True" Binding="{Binding StateText}" ElementStyle="{StaticResource CellRead}"/>
+                                        <DataGridTextColumn Header="标志 b0" Width="Auto" IsReadOnly="True" Binding="{Binding Flag}" ElementStyle="{StaticResource CellReadNum}"/>
+                                        <DataGridTextColumn Header="条码" Width="Auto" MinWidth="140" IsReadOnly="True" Binding="{Binding BarcodeText}" ElementStyle="{StaticResource CellMono}"/>
+                                        <DataGridTextColumn Header="重量" Width="Auto" IsReadOnly="True" Binding="{Binding Weight}" ElementStyle="{StaticResource CellReadNum}"/>
+                                        <DataGridTextColumn Header="最近写入" Width="Auto" MinWidth="180" IsReadOnly="True" Binding="{Binding LastWrite}" ElementStyle="{StaticResource CellMono}"/>
+                                        <DataGridTextColumn Header="最近模拟" Width="Auto" MinWidth="150" IsReadOnly="True" Binding="{Binding LastScan}" ElementStyle="{StaticResource CellMono}"/>
+                                    </DataGrid.Columns>
+                                </DataGrid>
+                                <StackPanel x:Name="ScannerEmptyHint" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,36,0,0" IsHitTestVisible="False">
+                                    <ui:SymbolIcon Symbol="TextBulletListSquare24" FontSize="40" HorizontalAlignment="Center" Foreground="{DynamicResource TextFillColorDisabledBrush}"/>
+                                    <TextBlock Text="还没有扫码器在跑：项目里把 Scanner 映射为 Passive 后启动（如 galaxis-2f-full）" Margin="0,10,0,0" Foreground="{DynamicResource TextFillColorTertiaryBrush}"/>
                                 </StackPanel>
                             </Grid>
                         </DockPanel>

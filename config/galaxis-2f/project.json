@@ -5,7 +5,7 @@
   // 选择项目框里显示的说明
   "description": "标准四向车·四向车 13 台（GALAXIS TCP 9001），配合 standard-plc 一起勾",
   // 监听端点和数据库连接都从标准四向车 RCS 的 appsettings.json 读取。
-  "rcsAppsettings": "../../../../标准四向车程序/四向车服务/RCS.Presentation.Rest/appsettings.json",
+  "rcsAppsettings": "../../../StandCodeSXC/StandCodeSXC/RCS.Presentation.Rest/appsettings.json",
   // 快照优先：正常加载和重新加载都不连库；只有 cells.csv / devices.json 缺失时，
   // 才从 SSRCS_SXC_NEW_TEST 读一次并生成新快照，避免反复读表影响 RCS 写入。
   "database": {

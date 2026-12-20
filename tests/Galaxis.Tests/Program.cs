@@ -148,7 +148,7 @@ if (root != null)
     var project = SimProject.Load(Path.Combine(root, "config", "galaxis-2f", "project.json"));
     Check(project.Ok, "galaxis-2f 项目配置应能加载：" + string.Join("；", project.Errors));
     Check(!project.FromDatabase && project.DataSource.StartsWith("快照"), "快照已存在时加载项目不应连接 RCS 数据库");
-    Check(project.Map.Cells.Count == 665, "galaxis-2f 的快照应有 665 个非墙货位");
+    Check(project.Map.Cells.Count == 2545, "galaxis-2f 的快照应有 2545 个非墙货位");
     var cars = project.Devices.Where(d => d.Behavior == "GalaxisShuttle").ToList();
     Check(cars.Count == 13, "galaxis-2f 应有 13 台穿梭板");
     if (project.AppsettingsPath != null)
@@ -350,7 +350,7 @@ static void CheckSingleShuttle(string root)
     var shuttles = plc.Devices.Where(d => d.Behavior == "SingleShuttle").ToList();
     Check(shuttles.Count == 2 && shuttles.Select(s => s.Id).SequenceEqual(new[] { 11001, 31001 }), "standard-plc 应匹配两台单工位穿梭车 11001、31001");
     Check(shuttles[0].ReadNode == "S7 connection_1.DB2.0,b,16" && shuttles[0].WriteNode == "S7 connection_1.DB1.0,b,16", "11001 OPC 节点名应与后端一致");
-    Check(shuttles[1].ReadNode == "S7 connection_1.DB2.306,b,16" && shuttles[1].WriteNode == "S7 connection_1.DB1.306,b,16", "31001 OPC 节点名应与后端一致");
+    Check(shuttles[1].ReadNode == "S7 connection_1.DB2.330,b,16" && shuttles[1].WriteNode == "S7 connection_1.DB1.330,b,16", "31001 OPC 节点名应与后端一致");
     Check(shuttles.All(s => s.Endpoint == "opc.tcp://127.0.0.1:55101"), "两台单工位穿梭车应解析到本机 55101 OPC 端点");
     Console.WriteLine("单工位穿梭车 16B 协议、连续测距、联机停车、故障复位、输送线联动及 standard-plc 多项目校验全部通过。");
 }

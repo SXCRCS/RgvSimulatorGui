@@ -1,11 +1,11 @@
-// 标准四向车 PLC 线体项目（含两台单工位穿梭车 11001 / 31001、1~11 层输送线、4 台提升机、9 台扫码器）。
+// 标准四向车 PLC 线体项目（含两台单工位穿梭车 11001 / 31001、1~11 层输送线、4 台提升机、7 台扫码器）。
 // 可与 galaxis-2f（13 台四向车 TCP 9001）同时勾选运行：两者分别占 OPC UA 55101 与 TCP 9001，互不冲突。
 // 快照优先（database.refresh = "missing"）：正常加载不连库；需从 SSRCS_SXC_NEW_TEST 重刷快照时删除 devices.json 后重新加载。
 {
   "project": "standard-plc",
   // 选择项目框里显示的说明
   "description": "标准四向车·提升机 4、输送线、扫码器、单工位穿梭车 2（OPC UA 55101），配合 galaxis-2f 一起勾",
-  "rcsAppsettings": "../../../../标准四向车程序/四向车服务/RCS.Presentation.Rest/appsettings.json",
+  "rcsAppsettings": "../../../StandCodeSXC/StandCodeSXC/RCS.Presentation.Rest/appsettings.json",
   // 若四向车服务 appsettings.json 中 S7 connection_1 暂未取消注释，兜底监听本机 55101，方便先单独联调/测试；
   // 取消注释后自动以 appsettings.json 里的地址为准。
   "fallbackEndpoints": {
