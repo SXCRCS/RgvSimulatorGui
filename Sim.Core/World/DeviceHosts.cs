@@ -5,6 +5,7 @@ using Kean.Tools.RgvSimulatorGui.Trace;
 using Kean.Tools.RgvSimulatorGui.Transport;
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 
 namespace Kean.Tools.RgvSimulatorGui.World
 {
@@ -420,6 +421,150 @@ namespace Kean.Tools.RgvSimulatorGui.World
         {
             base.Dispose();
             Endpoint.Written = null;
+        }
+    }
+
+    /// <summary>
+    /// OPC 按单字节节点写命令的设备宿主（标准提升机）：读节点是整块 DB2，写节点是按字节拆的 DB1.{基址+偏移},b,1。
+    /// 每个字节写按到达顺序排进队列，由时钟线程交给行为类（避免在节点管理器锁里碰行为类锁）。
+    /// </summary>
+    internal sealed class OpcByteHost<TBehavior> : DeviceHost<TBehavior> where TBehavior : IDeviceBehavior, IByteWriteBehavior
+    {
+        private readonly DeviceTracer _tracer;
+        private readonly ConcurrentQueue<(int Offset, byte Value)> _pending = new();
+        private readonly List<OpcFrameEndpoint> _writeEndpoints = new();
+        private readonly List<OpcFrameEndpoint> _endpoints = new();
+        private IOpcFramePort _server;
+
+        public OpcByteHost(int device, ProtocolTable table, TBehavior behavior, string server, string readTag, string writeTag,
+            SimClock clock, Action<string> log, string project = null, string nodeTemplate = null)
+            : base(device, table, behavior, clock, log, project)
+        {
+            Server = server;
+            ReadTag = readTag;
+            WriteTag = writeTag;
+            NodeTemplate = nodeTemplate ?? OpcNodeName.Legacy;
+            FrameLength = Math.Max(table.Feedback.FrameBytes, BytesOf(readTag));
+            _tracer = DeviceTracer.Create(device, table, project);
+            ReadEndpoint = new OpcFrameEndpoint
+            {
+                ReadNodeId = OpcNodeName.Of(NodeTemplate, Server, ReadTag),
+                ReadDescription = $"设备{device} PLC→WCS"
+            };
+            lock (Gate)
+            {
+                ReadEndpoint.InitialRead = BuildFrame();
+            }
+            _tracer?.Feedback(ReadEndpoint.InitialRead);
+            _endpoints.Add(ReadEndpoint);
+
+            if (!TryParseWriteTag(WriteTag, out string db, out int start))
+            {
+                throw new ArgumentException($"设备{device} 的 writeTag「{WriteTag}」应为 DB号.起始字节,b,长度", nameof(writeTag));
+            }
+            int length = Math.Max(BytesOf(WriteTag), table.Command.FrameBytes);
+            for (int offset = 0; offset < length; offset++)
+            {
+                int captured = offset;
+                var endpoint = new OpcFrameEndpoint
+                {
+                    WriteNodeId = OpcNodeName.Of(NodeTemplate, Server, $"{db}.{start + offset},b,1"),
+                    WriteDescription = $"设备{device} WCS→PLC 字节 {offset}",
+                    WriteLength = 1,
+                    Written = bytes =>
+                    {
+                        if (bytes != null && bytes.Length > 0)
+                        {
+                            _pending.Enqueue((captured, bytes[0]));
+                        }
+                    }
+                };
+                _writeEndpoints.Add(endpoint);
+                _endpoints.Add(endpoint);
+            }
+        }
+
+        public string Server { get; }
+        public string ReadTag { get; }
+        public string WriteTag { get; }
+        public string NodeTemplate { get; }
+        public string ReadNodeId => ReadEndpoint.ReadNodeId;
+        public int FrameLength { get; }
+        public OpcFrameEndpoint ReadEndpoint { get; }
+
+        /// <summary>全部节点：读节点在前，后面是 DB1 的单字节写节点</summary>
+        public IReadOnlyList<OpcFrameEndpoint> Endpoints => _endpoints;
+
+        public IReadOnlyList<OpcFrameEndpoint> WriteEndpoints => _writeEndpoints;
+
+        /// <summary>服务器起来后挂上（传它的节点管理器）：推一次当前反馈，开始推进</summary>
+        public void Attach(IOpcFramePort server)
+        {
+            lock (Gate)
+            {
+                _server = server;
+                Flush();
+            }
+            StartClock();
+        }
+
+        protected override void AfterTick()
+        {
+            while (_pending.TryDequeue(out var write))
+            {
+                Behavior.OnByteWrite(write.Offset, write.Value);
+            }
+        }
+
+        protected override void Flush()
+        {
+            var frame = BuildFrame();
+            if (_server?.PushRead(ReadNodeId, frame) == true)
+            {
+                _tracer?.Feedback(frame);
+            }
+        }
+
+        private byte[] BuildFrame()
+        {
+            var fields = new Fields();
+            Behavior.Fill(fields);
+            var frame = new byte[FrameLength];
+            Table.Feedback.EncodeInto(frame, fields);
+            return frame;
+        }
+
+        private static int BytesOf(string tag)
+        {
+            var parts = (tag ?? "").Split(',');
+            return parts.Length > 0 && int.TryParse(parts[^1].Trim(), out int n) && n > 0 ? n : 10;
+        }
+
+        private static bool TryParseWriteTag(string tag, out string db, out int start)
+        {
+            db = null;
+            start = 0;
+            if (string.IsNullOrWhiteSpace(tag))
+            {
+                return false;
+            }
+            int dot = tag.IndexOf('.');
+            int comma = tag.IndexOf(',');
+            if (dot <= 0 || comma <= dot + 1)
+            {
+                return false;
+            }
+            db = tag[..dot];
+            return int.TryParse(tag.Substring(dot + 1, comma - dot - 1).Trim(), out start);
+        }
+
+        public override void Dispose()
+        {
+            base.Dispose();
+            foreach (var endpoint in _writeEndpoints)
+            {
+                endpoint.Written = null;
+            }
         }
     }
 }

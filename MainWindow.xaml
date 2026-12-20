@@ -976,11 +976,12 @@
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
                         <RowDefinition Height="*"/>
                     </Grid.RowDefinitions>
 
                     <DockPanel Grid.Row="0" Margin="4,4,0,14">
-                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0,0,0">
+                        <StackPanel x:Name="HoistButtons" DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0,0,0">
                             <ui:Button x:Name="HoistStartBtn" Content="启动" Appearance="Primary" Icon="{ui:SymbolIcon Play24}" Margin="0,0,8,0"
                                        Click="OnHoistStartClick" AutomationProperties.Name="启动提升机"/>
                             <ui:Button x:Name="HoistStopBtn" Content="停止" Icon="{ui:SymbolIcon Stop24}" IsEnabled="False"
@@ -988,7 +989,7 @@
                         </StackPanel>
                         <StackPanel VerticalAlignment="Center">
                             <TextBlock Text="提升机" Style="{StaticResource PageTitle}"/>
-                            <TextBlock Style="{StaticResource PageSubtitle}"
+                            <TextBlock x:Name="HoistSubtitle" Style="{StaticResource PageSubtitle}"
                                        Text="Modbus TCP 从站 · 协议 V2.3 · WCS 写区 46088 起，PLC 反馈区 46138 起 · 设备号从 13001 起"/>
                         </StackPanel>
                     </DockPanel>
@@ -996,7 +997,7 @@
                     <!-- 实时指标（内容按当前页在后台刷新） -->
                     <ItemsControl x:Name="HoistKpis" Grid.Row="1" Style="{StaticResource KpiStrip}"/>
 
-                    <ui:CardExpander Grid.Row="2" Margin="0,0,0,10" Icon="{ui:SymbolIcon Options24}" ContentPadding="16,12,16,6">
+                    <ui:CardExpander x:Name="HoistParams" Grid.Row="2" Margin="0,0,0,10" Icon="{ui:SymbolIcon Options24}" ContentPadding="16,12,16,6">
                         <ui:CardExpander.Header>
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="启动参数" FontWeight="SemiBold" VerticalAlignment="Center"/>
@@ -1043,7 +1044,37 @@
                         </WrapPanel>
                     </ui:CardExpander>
 
-                    <Border Grid.Row="3" Style="{StaticResource Card}" Padding="4,10,4,4">
+                    <!-- 标准提升机（OPC，按项目设备清单自动建） -->
+                    <Border x:Name="ElevatorCard" Grid.Row="3" Style="{StaticResource Card}" Padding="4,10,4,4" Margin="0,0,0,10" Visibility="Collapsed">
+                        <DockPanel>
+                            <DockPanel DockPanel.Dock="Top" Margin="12,0,8,8">
+                                <ui:Button DockPanel.Dock="Right" Content="复位" Icon="{ui:SymbolIcon ArrowReset24}"
+                                           Click="OnElevatorResetClick" ToolTip="清故障（相当于 WCS 头字节写 4）"/>
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock Text="提升机状态" Style="{StaticResource Caption}" Margin="0"/>
+                                    <TextBlock Text="选中一行可复位；要手改反馈用「字段表」页" Margin="10,0,0,0" Style="{StaticResource Hint}"/>
+                                </StackPanel>
+                            </DockPanel>
+                            <DataGrid x:Name="ElevatorGrid" Style="{StaticResource DeviceGrid}">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="项目" Width="Auto" IsReadOnly="True" Binding="{Binding Project}" ElementStyle="{StaticResource CellMuted}"/>
+                                    <DataGridTextColumn Header="设备号" Width="Auto" IsReadOnly="True" Binding="{Binding Device}" ElementStyle="{StaticResource CellBold}"/>
+                                    <DataGridTemplateColumn Header="连接" Width="Auto" CellTemplate="{StaticResource ConnPillCell}"/>
+                                    <DataGridTextColumn Header="OPC 连接" Width="Auto" IsReadOnly="True" Binding="{Binding Server}" ElementStyle="{StaticResource CellRead}"/>
+                                    <DataGridTextColumn Header="状态" Width="Auto" IsReadOnly="True" Binding="{Binding StateText}" ElementStyle="{StaticResource CellRead}"/>
+                                    <DataGridTextColumn Header="当前层" Width="Auto" IsReadOnly="True" Binding="{Binding Layer}" ElementStyle="{StaticResource CellReadNum}"/>
+                                    <DataGridTextColumn Header="目标层" Width="Auto" IsReadOnly="True" Binding="{Binding TargetLayer}" ElementStyle="{StaticResource CellReadNum}"/>
+                                    <DataGridTextColumn Header="轿厢" Width="Auto" IsReadOnly="True" Binding="{Binding CarText}" ElementStyle="{StaticResource CellRead}"/>
+                                    <DataGridTextColumn Header="到位" Width="Auto" IsReadOnly="True" Binding="{Binding AtFloorText}" ElementStyle="{StaticResource CellRead}"/>
+                                    <DataGridTextColumn Header="允许进车" Width="Auto" IsReadOnly="True" Binding="{Binding AllowEnterText}" ElementStyle="{StaticResource CellRead}"/>
+                                    <DataGridTextColumn Header="允许出车" Width="Auto" IsReadOnly="True" Binding="{Binding AllowExitText}" ElementStyle="{StaticResource CellRead}"/>
+                                    <DataGridTextColumn Header="任务号" Width="Auto" IsReadOnly="True" Binding="{Binding TaskNo}" ElementStyle="{StaticResource CellReadNum}"/>
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </DockPanel>
+                    </Border>
+
+                    <Border x:Name="HoistCard" Grid.Row="4" Style="{StaticResource Card}" Padding="4,10,4,4">
                         <DockPanel>
                             <DockPanel DockPanel.Dock="Top" Margin="12,0,8,8">
                                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">

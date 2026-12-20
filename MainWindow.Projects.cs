@@ -281,7 +281,7 @@ namespace Kean.Tools.RgvSimulatorGui
             foreach (var project in Projects)
             {
                 var devices = project.Devices.Where(d => d.Behavior != null).ToList();
-                int before = _cars.Count + _hoists.Count + _conveyors.Count + _hfflCars.Count + _galaxisCars.Count + PassiveCount() + AllHandshakes().Count();
+                int before = _cars.Count + _hoists.Count + _conveyors.Count + _hfflCars.Count + _galaxisCars.Count + ElevatorCount() + PassiveCount() + AllHandshakes().Count();
                 var usedCells = new HashSet<Cell>();
                 var modbusMappings = new List<string>();
                 Cell cursor = null;
@@ -331,6 +331,7 @@ namespace Kean.Tools.RgvSimulatorGui
                     var passives = BuildPassives(project, port.Where(d => d.Behavior == "Passive"));
                     var handshakes = port.Where(d => d.Behavior == ProtocolCatalog.HandshakeName).Select(d => BuildOpcHandshake(project, d)).Where(h => h != null).ToList();
                     var conveyors = port.Where(d => d.Behavior == "PlcConveyor").ToList();
+                    var elevators = ElevatorHosts.Build(project, port, Log);
                     if (conveyors.Count > 0)
                     {
                         var template = conveyors.Select(d => new PlcConveyor
@@ -342,19 +343,51 @@ namespace Kean.Tools.RgvSimulatorGui
                             NodeTemplate = d.NodeTemplate ?? OpcNodeName.Legacy,
                             Table = TableOf(d)
                         }).ToList();
+                        // 同一个 S7 连接上的 16 字节穿梭车也挂到这台输送线 OPC 服务器上（与命令行入口一致）
+                        var rgvs = BuildPlcRgvs(project, port.Where(d => d.Behavior == "PlcRgv"));
+                        foreach (var host in rgvs)
+                        {
+                            project.World?.Register(host);
+                        }
                         int runMs = Math.Clamp(ParamInt(project.ParamsOf("PlcConveyor"), "runMs", ConveyorRunMs()), 250, 60000);
-                        var extra = passives.SelectMany(p => p.Endpoints).Concat(handshakes.Select(h => h.Endpoint)).ToList();
+                        var extra = passives.SelectMany(p => p.Endpoints)
+                            .Concat(handshakes.Select(h => h.Endpoint))
+                            .Concat(rgvs.Select(h => h.Endpoint))
+                            .Concat(elevators.SelectMany(h => h.Endpoints))
+                            .ToList();
                         var group = await StartConveyorGroupAsync(project, project.Name, project.Name, port.Key, template, runMs, extra);
                         if (group == null)
                         {
                             DetachPassives(passives);
                             DetachHandshakes(handshakes);
+                            foreach (var host in rgvs)
+                            {
+                                host.World?.Unregister(host.Device);
+                                host.Dispose();
+                            }
+                            foreach (var host in elevators)
+                            {
+                                host.Dispose();
+                            }
                             continue;
                         }
                         group.Passives.AddRange(passives);
                         AttachPassives(passives, group.Server.NodeManager, project);
                         group.Handshakes.AddRange(handshakes);
                         AttachHandshakes(handshakes, group.Server.NodeManager, project);
+                        group.Rgvs.AddRange(rgvs);
+                        foreach (var host in rgvs)
+                        {
+                            host.Attach(group.Server.NodeManager);
+                            Log($"[{project.Name}] PlcRgv {host.Device} 已挂到输送线 OPC 端口 {port.Key}（{host.ReadNodeId}）");
+                        }
+                        group.Elevators.AddRange(elevators);
+                        foreach (var host in elevators)
+                        {
+                            host.Attach(group.Server.NodeManager);
+                            project.World?.Register(host);
+                            Log($"[{project.Name}] PlcElevator {host.Device} 已挂到输送线 OPC 端口 {port.Key}（{host.ReadNodeId}，{host.WriteEndpoints.Count} 个单字节写节点）");
+                        }
                         continue;
                     }
                     var cars = new List<OpcDeviceHost<ShicangRgv>>();
@@ -376,7 +409,7 @@ namespace Kean.Tools.RgvSimulatorGui
                         cars.Add(new OpcDeviceHost<ShicangRgv>(device.Id, TableOf(device) ?? ShicangTable, car, device.Server,
                             (string)device.Params["readTag"], (string)device.Params["writeTag"], SimClock.Shared, Log, project.Name, device.NodeTemplate));
                     }
-                    await StartOpcGroupAsync(project, project.Name, port.Key, cars, passives, handshakes);
+                    await StartOpcGroupAsync(project, project.Name, port.Key, cars, passives, handshakes, elevators);
                 }
 
                 // GALAXIS 穿梭板：TCP 设备不走监听，车是客户端去连 RCS；初始坐标优先取 start（货位编码 层-列-排）
@@ -426,7 +459,8 @@ namespace Kean.Tools.RgvSimulatorGui
                         car, rcsHost, rcsPort, SimClock.Shared, Log, project.Name, wireDevice)
                     {
                         HeartbeatMs = heartbeatMs,
-                        LostTimeoutMs = Math.Clamp(ParamInt(parameters, "lostTimeoutMs", 3000), 500, 600000)
+                        LostTimeoutMs = Math.Clamp(ParamInt(parameters, "lostTimeoutMs", 3000), 500, 600000),
+                        World = project.World
                     };
                     _galaxisHosts.Add(host);
                     _galaxisCars.Add(new GalaxisVm(host, Log) { Project = project.Name });
@@ -442,13 +476,14 @@ namespace Kean.Tools.RgvSimulatorGui
                         GalaxisToleranceBox.Text = car.RecoverToleranceMm.ToString();
                     }
                     host.Start();
+                    project.World?.Register(host);
                 }
                 if (galaxisProjectCount > 0)
                 {
                     GalaxisCountBox.Text = galaxisProjectCount.ToString();
                 }
 
-                int built = _cars.Count + _hoists.Count + _conveyors.Count + _hfflCars.Count + _galaxisCars.Count + PassiveCount() + AllHandshakes().Count() - before;
+                int built = _cars.Count + _hoists.Count + _conveyors.Count + _hfflCars.Count + _galaxisCars.Count + ElevatorCount() + PassiveCount() + AllHandshakes().Count() - before;
                 Log($"[{project.Name}] 已按配置建好 {built} 台（设备清单里要模拟的 {devices.Count} 台；被动设备按读节点合并）");
             }
             if (_cars.Count > 0 && CarGrid.SelectedIndex < 0)
@@ -536,6 +571,43 @@ namespace Kean.Tools.RgvSimulatorGui
 
         private static byte UnitOf(ProjectDevice device) =>
             (byte)Math.Clamp(device.Params["unitId"] is System.Text.Json.Nodes.JsonValue v && v.TryGetValue(out int unit) ? unit : 1, 1, 247);
+
+        /// <summary>同一 OPC 端口上的 16 字节穿梭车（PlcRgv），由输送线服务器一起带节点</summary>
+        private List<OpcDeviceHost<PlcRgv>> BuildPlcRgvs(SimProject project, IEnumerable<ProjectDevice> devices)
+        {
+            var hosts = new List<OpcDeviceHost<PlcRgv>>();
+            int runMs = Math.Clamp(ParamInt(project.ParamsOf("PlcRgv"), "runMs", 800), 50, 60000);
+            foreach (var device in devices)
+            {
+                if (ProtocolCatalog.Current?.Find(device.Protocol) is not { } table)
+                {
+                    Log($"[{project.Name}] PlcRgv {device.Id} 的字段表「{device.Protocol}」不存在，不建");
+                    continue;
+                }
+                string readTag = (string)device.Params["readTag"];
+                string writeTag = (string)device.Params["writeTag"];
+                if (string.IsNullOrWhiteSpace(readTag) || string.IsNullOrWhiteSpace(writeTag))
+                {
+                    Log($"[{project.Name}] PlcRgv {device.Id} 缺少 readTag / writeTag，不建");
+                    continue;
+                }
+                var behavior = new PlcRgv
+                {
+                    DeviceId = device.Id,
+                    Table = table,
+                    Project = project.Name,
+                    RunMs = runMs,
+                    Log = Log,
+                    World = project.World
+                };
+                hosts.Add(new OpcDeviceHost<PlcRgv>(device.Id, table, behavior, device.Server,
+                    readTag, writeTag, SimClock.Shared, Log, project.Name, device.NodeTemplate)
+                {
+                    World = project.World
+                });
+            }
+            return hosts;
+        }
 
         /// <summary>
         /// 车的初始位置：project.json 的 start 里有就用它；没有就从上一台往后找图上的空货位（不占提升机车位、输送线口）。
@@ -716,6 +788,34 @@ namespace Kean.Tools.RgvSimulatorGui
                 .Concat(_opcGroups.SelectMany(g => g.Passives.Select(p => (g.Label, p))));
 
         private int PassiveCount() => AllPassives().Count();
+
+        /// <summary>在跑的标准提升机（OPC）数量</summary>
+        private int ElevatorCount() => _conveyorGroups.Sum(g => g.Elevators.Count) + _opcGroups.Sum(g => g.Elevators.Count);
+
+        private IEnumerable<(string Label, OpcByteHost<PlcElevator> Host, Func<int> Sessions)> AllElevators() =>
+            _conveyorGroups.SelectMany(g => g.Elevators.Select(h => (g.Label, h, (Func<int>)(() => g.Server.SessionCount))))
+                .Concat(_opcGroups.SelectMany(g => g.Elevators.Select(h => (g.Label, h, (Func<int>)(() => g.Server.SessionCount)))));
+
+        /// <summary>字段表页：标准提升机的反馈字段（可手改 state / 开关位，用于注入故障等）</summary>
+        private void AddElevatorFieldSources(List<FieldSource> list)
+        {
+            foreach (var (label, host, _) in AllElevators())
+            {
+                list.Add(new FieldSource
+                {
+                    Label = $"{label} · 标准提升机 {host.Device}",
+                    Table = host.Table,
+                    Read = () => host.Read(b =>
+                    {
+                        var fields = new Fields();
+                        b.Fill(fields);
+                        return (fields, (Fields)null);
+                    }),
+                    Editable = ((IFieldEditable)host.Behavior).EditableFields,
+                    Set = (field, value) => SetField(host, host.Behavior, field, value)
+                });
+            }
+        }
 
         /// <summary>字段表页：每个被动设备一项，字节 b0… 都能改</summary>
         private void AddPassiveFieldSources(List<FieldSource> list)

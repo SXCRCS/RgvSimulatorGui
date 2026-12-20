@@ -177,6 +177,7 @@ namespace Kean.Tools.RgvSimulatorGui
             bool wasRunning = _galaxisHosts.Count > 0;
             foreach (var host in _galaxisHosts)
             {
+                host.World?.Unregister(host.Device);
                 host.Dispose();
             }
             _galaxisHosts.Clear();

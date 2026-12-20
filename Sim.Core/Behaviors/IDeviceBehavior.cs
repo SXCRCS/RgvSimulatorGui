@@ -44,4 +44,13 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
         /// <summary>改一个字段；值不合法返回 false 并给出原因</summary>
         bool TrySetField(string field, long value, out string error);
     }
+
+    /// <summary>
+    /// 命令按单字节 OPC 节点写入的设备（标准提升机 DB1.{基址+偏移},b,1）。
+    /// 宿主把每次字节写按顺序交给行为类，行为类自己判断头字节 / 入车完成 / 出车完成。
+    /// </summary>
+    internal interface IByteWriteBehavior
+    {
+        void OnByteWrite(int offset, byte value);
+    }
 }

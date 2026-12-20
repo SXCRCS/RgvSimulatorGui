@@ -161,7 +161,7 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
         public string ReportedCellCode => CellText(Z, Y, X);
 
         public long Barcode => _errors.Contains("Err_Dingwei") || _errors.Contains("Err_HDingwei") || _errors.Contains("err_scan")
-            ? 0L : (long)_cell.X << 16 | (long)_cell.Y << 8 | (long)_cell.Z;
+            ? 0L : (long)_cell.X << 16 | (long)_cell.Y << 8 | (long)Z;   // 层用上报层：乘提升机途中不随轿厢变，收到“设置坐标 7”才变
 
         public string StateText => _phase switch
         {
@@ -858,7 +858,7 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
         {
             "cell" => CellCode,
             "reported" => ReportedCellCode,
-            "tier" => _cell.Z,
+            "tier" or "layer" => _cell.Z,
             "busy" => IsBusy,
             "pallet" => Cargo,
             _ => null

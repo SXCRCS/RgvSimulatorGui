@@ -4,7 +4,7 @@
   "database": {
     "refresh": "always",
     "cells": "select w.cell_code as cell, w.f_z as tier, w.f_x as bay, w.f_y as row, cast(w.cell_Id as int) as code, nullif(w.cell_code_wms, '') as device from WCS_CELL w with (nolock) where isnull(w.cell_type, 0) <> -1 order by w.f_z, w.f_x, w.f_y",
-    "devices": "select cast(DEVICE_ID as int) as id, 't_device_main' as source, DEVICE_TYPE as type, DEVICE_DRIVER as driver, cast(DEVICE_ID as nvarchar(20)) as name, 0 as disabled, DEVICE_PARAMS as params from T_DEVICE_MAIN where DEVICE_TYPE in ('Conveyor','Rgv') order by id",
+    "devices": "select cast(DEVICE_ID as int) as id, 't_device_main' as source, DEVICE_TYPE as type, DEVICE_DRIVER as driver, cast(DEVICE_ID as nvarchar(20)) as name, 0 as disabled, DEVICE_PARAMS as params from T_DEVICE_MAIN where DEVICE_TYPE in ('Conveyor','Rgv','Elevator') order by id",
     "routes": "select cast(ROUTE_START as int) as start, cast(ROUTE_END as int) as dst from T_DEVICE_ROUTE where ROUTE_STATUS = 1"
   },
   "devices": "devices.json",
@@ -23,6 +23,13 @@
     },
     {
       "match": {
+        "type": "Elevator"
+      },
+      "behavior": "PlcElevator",
+      "protocol": "plc-elevator-16b"
+    },
+    {
+      "match": {
         "type": "Rgv"
       },
       "behavior": "PlcRgv",
@@ -32,6 +39,10 @@
   "params": {
     "PlcConveyor": {
       "runMs": 800
+    },
+    "PlcElevator": {
+      "layerMs": 1500,
+      "startLayer": 1
     },
     "PlcRgv": {
       "runMs": 800

@@ -155,6 +155,19 @@ namespace Kean.Tools.RgvSimulatorGui
                         ("心跳回复 / 秒", $"{_galaxisRateNow:0.#}", "", "")
                     };
                 }
+                case "hoist" when _elevators.Count > 0:
+                {
+                    int n = _elevators.Count, connected = _elevators.Count(h => h.IsConnected), running = _elevators.Count(h => h.IsRunning);
+                    int cars = _elevators.Count(h => h.HasCar), fault = _elevators.Count(h => h.HasFault);
+                    return new()
+                    {
+                        ("提升机", $"{n}", "台", ""),
+                        ("已连接", $"{connected}", $"/ {n}", Tone(connected, "ok")),
+                        ("运行中", $"{running}", "", Tone(running, "run")),
+                        ("轿厢有车", $"{cars}", "", Tone(cars, "ok")),
+                        ("故障", $"{fault}", "", Tone(fault, "bad"))
+                    };
+                }
                 case "hoist":
                 {
                     int n = _hoists.Count, connected = _hoists.Count(h => h.IsConnected), task = _hoists.Count(h => h.CurrentTaskCode != 0);
@@ -252,7 +265,11 @@ namespace Kean.Tools.RgvSimulatorGui
                 : _galaxisCars.Any(c => c.HasFault || c.RcsLost) ? "bad"
                 : _galaxisCars.Any(c => c.StateKind == "run") ? "run"
                 : _galaxisCars.All(c => c.IsConnected) ? "ok" : "warn");
-            NavLed.Set(HoistNavLed, _hoists.Count == 0 ? "off"
+            NavLed.Set(HoistNavLed, _elevators.Count > 0
+                ? _elevators.Any(h => h.HasFault) ? "bad"
+                    : _elevators.Any(h => h.IsRunning) ? "run"
+                    : _elevators.Any(h => h.IsConnected) ? "ok" : "warn"
+                : _hoists.Count == 0 ? "off"
                 : _hoists.Any(h => h.WarnType != 0) ? "bad"
                 : _hoists.Any(h => h.IsConnected) ? "ok" : "warn");
             NavLed.Set(ConveyorNavLed, _conveyorGroups.Count == 0 ? "off"

@@ -253,6 +253,7 @@ namespace Kean.Tools.RgvSimulatorGui
             }
             AddPassiveFieldSources(list);
             AddHandshakeFieldSources(list);
+            AddElevatorFieldSources(list);
             return list;
 
             static (Fields, Fields) ReadModbus<T>(ModbusDeviceHost<T> host) where T : IDeviceBehavior

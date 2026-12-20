@@ -25,6 +25,7 @@ namespace Kean.Tools.RgvSimulatorGui
     {
         private readonly ObservableCollection<CarVm> _cars = new();
         private readonly ObservableCollection<HoistVm> _hoists = new();
+        private readonly ObservableCollection<ElevatorVm> _elevators = new();   // 标准提升机（OPC），随 OPC 服务器起停
         private readonly ObservableCollection<ConveyorVm> _conveyors = new();
         private List<PlcConveyor> _importedConveyors;                     // 剪贴板导入的设备表；null = 按参数生成
         private readonly List<ConveyorGroup> _conveyorGroups = new();     // 在跑的输送线 OPC 服务器（每个项目 / 端口一台）
@@ -45,6 +46,8 @@ namespace Kean.Tools.RgvSimulatorGui
             public readonly List<PlcConveyor> Devices = new();
             public readonly List<PassiveHost> Passives = new();   // 同一台 PLC 上的扫码器、安全门（节点挂在这台服务器上）
             public readonly List<OpcDeviceHost<Handshake>> Handshakes = new();   // 同一台 PLC 上的握手型设备（合肥提升机）
+            public readonly List<OpcDeviceHost<PlcRgv>> Rgvs = new();           // 同一台 PLC 上的 16 字节穿梭车
+            public readonly List<OpcByteHost<PlcElevator>> Elevators = new();   // 同一台 PLC 上的标准提升机（DB2 整块读、DB1 单字节写）
         }
 
         private ConveyorGroup GroupOf(PlcConveyor device) => _conveyorGroups.FirstOrDefault(g => g.Devices.Contains(device));
@@ -88,6 +91,7 @@ namespace Kean.Tools.RgvSimulatorGui
             IpBox.Text = "0.0.0.0";
             CarGrid.ItemsSource = _cars;
             HoistGrid.ItemsSource = _hoists;
+            ElevatorGrid.ItemsSource = _elevators;
             ConveyorGrid.ItemsSource = _conveyors;
             InitFieldPage();                    // 字段表两栏（MainWindow.Fields.cs）
             InitDashboard();                    // 指标条、小地图（MainWindow.Dashboard.cs）
@@ -193,6 +197,10 @@ namespace Kean.Tools.RgvSimulatorGui
             {
                 hoist.Refresh();
             }
+            foreach (var elevator in _elevators)
+            {
+                elevator.Refresh();
+            }
             RefreshConveyorRows();
             TickHffl();
             TickGalaxis();
@@ -228,6 +236,7 @@ namespace Kean.Tools.RgvSimulatorGui
             StopBtn.IsEnabled = _cars.Count > 0;
             RemoveCarBtn.IsEnabled = SelectedCar != null;
             OpsPanel.IsEnabled = SelectedCar != null;
+            RefreshElevatorRows();
             HoistStartBtn.IsEnabled = _hoists.Count == 0;
             HoistStopBtn.IsEnabled = _hoists.Count > 0;
             ConveyorStartBtn.IsEnabled = _conveyorGroups.Count == 0;
@@ -250,7 +259,9 @@ namespace Kean.Tools.RgvSimulatorGui
         private void RefreshNavStatus()
         {
             CarNavStatus.Text = Summary(_cars.Count, _cars.Count(c => c.IsConnected), _cars.Select(c => c.Port));
-            HoistNavStatus.Text = Summary(_hoists.Count, _hoists.Count(h => h.IsConnected), _hoists.Select(h => h.Port));
+            HoistNavStatus.Text = _elevators.Count > 0
+                ? $"{_elevators.Count} 台 · {_elevators.Count(h => h.IsConnected)} 已连 · {_elevators.Min(h => h.Device)}-{_elevators.Max(h => h.Device)}"
+                : Summary(_hoists.Count, _hoists.Count(h => h.IsConnected), _hoists.Select(h => h.Port));
             RefreshHfflNavStatus();
             RefreshGalaxisNavStatus();
             RefreshNavLeds();
@@ -885,7 +896,7 @@ namespace Kean.Tools.RgvSimulatorGui
             group.Line.Start();
             int ns = group.Namespace = opcServer.NodeManager.ConveyorNamespaceIndex;
             string endpoint = group.Endpoint;
-            Log($"输送线已启动（{label}）：{endpoint}，{group.Devices.Count} 台" + (extra?.Count > 0 ? $"，另挂节点 {extra.Count} 组（被动设备、握手型设备）" : "") + $"，命名空间索引 ns={ns}");
+            Log($"输送线已启动（{label}）：{endpoint}，{group.Devices.Count} 台" + (extra?.Count > 0 ? $"，另挂节点 {extra.Count} 组（被动设备、握手型设备、PlcRgv、PlcElevator）" : "") + $"，命名空间索引 ns={ns}");
             // RCS 侧是按设备表里的 server 名去取地址、再按节点模板拼 ns=3;s=… 订阅的，这里把该填的东西直白打出来
             if (group.Devices.Count > 0)
             {
@@ -980,6 +991,16 @@ namespace Kean.Tools.RgvSimulatorGui
                 group.Line?.Dispose();           // 从交互层注销：进行中的交接作废，规则引擎会释放提升机
                 DetachPassives(group.Passives);
                 DetachHandshakes(group.Handshakes);
+                foreach (var host in group.Rgvs)
+                {
+                    host.World?.Unregister(host.Device);
+                    host.Dispose();
+                }
+                foreach (var host in group.Elevators)
+                {
+                    host.World?.Unregister(host.Device);
+                    host.Dispose();
+                }
             }
             _conveyorGroups.Clear();
             _conveyors.Clear();
@@ -1318,6 +1339,38 @@ namespace Kean.Tools.RgvSimulatorGui
 
             static string Csv(string value) =>
                 value.IndexOfAny(new[] { ',', '"', '\n' }) >= 0 ? $"\"{value.Replace("\"", "\"\"")}\"" : value;
+        }
+
+        // ===== 标准提升机（OPC，按项目设备清单自动建）=====
+
+        /// <summary>表格行跟着在跑的 OPC 宿主走；项目里有标准提升机时，收起 Modbus 提升机的手工启动和参数</summary>
+        private void RefreshElevatorRows()
+        {
+            var running = AllElevators().ToList();
+            if (!running.Select(e => e.Host).SequenceEqual(_elevators.Select(e => e.Host)))
+            {
+                _elevators.Clear();
+                foreach (var (label, host, sessions) in running)
+                {
+                    _elevators.Add(new ElevatorVm(label, host, sessions));
+                }
+                ElevatorGrid.SelectedIndex = _elevators.Count > 0 ? 0 : -1;
+            }
+            bool standard = _elevators.Count > 0;
+            var modbus = standard && _hoists.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+            ElevatorCard.Visibility = standard ? Visibility.Visible : Visibility.Collapsed;
+            HoistButtons.Visibility = HoistParams.Visibility = HoistCard.Visibility = modbus;
+            HoistSubtitle.Text = standard
+                ? "标准提升机 · OPC UA · 整块读 DB2、单字节写 DB1 · 设备和连接取自项目设备清单，随输送线 OPC 服务器起停"
+                : "Modbus TCP 从站 · 协议 V2.3 · WCS 写区 46088 起，PLC 反馈区 46138 起 · 设备号从 13001 起";
+        }
+
+        private void OnElevatorResetClick(object sender, RoutedEventArgs e)
+        {
+            if (ElevatorGrid.SelectedItem is ElevatorVm elevator)
+            {
+                elevator.Host.Update(b => b.OnByteWrite(0, 4));
+            }
         }
 
         // ===== 提升机（Modbus，协议 V2.3）=====

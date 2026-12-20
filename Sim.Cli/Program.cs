@@ -32,7 +32,7 @@ try
     VerifyFormalConveyorScope(plans);
     foreach (var plan in plans)
     {
-        Console.WriteLine($"Configuration accepted: {Path.GetFileName(plan.Project.FilePath)}; {plan.Cars.Length} Galaxis, {plan.Belts.Sum(x => x.Count())} conveyor(s), {plan.Project.Devices.Count(x => x.Behavior == "PlcRgv")} PlcRgv from RCS database, {plan.Project.Devices.Count(x => x.Behavior == null)} device record(s) without a simulator behavior, {plan.Project.Warnings.Count} warning(s).");
+        Console.WriteLine($"Configuration accepted: {Path.GetFileName(plan.Project.FilePath)}; {plan.Cars.Length} Galaxis, {plan.Belts.Sum(x => x.Count())} conveyor(s), {plan.Project.Devices.Count(x => x.Behavior == "PlcRgv")} PlcRgv from RCS database, {plan.Project.Devices.Count(x => x.Behavior == "PlcElevator")} elevator(s), {plan.Project.Devices.Count(x => x.Behavior == null)} device record(s) without a simulator behavior, {plan.Project.Warnings.Count} warning(s).");
         foreach (var warning in plan.Project.Warnings)
             Console.WriteLine($"  warning: {warning}");
     }
@@ -105,7 +105,7 @@ static Plan Load(string path)
         throw new InvalidDataException($"RCS project load failed or used a fallback snapshot ({project.Errors.Count} validation error(s), {project.Warnings.Count} warning(s)). Check the selected profile and the read-only DB config.");
     var devices = project.Devices.Where(x => x.Behavior != null).ToArray();
     if (devices.Length == 0) throw new InvalidDataException("The RCS project selected no configured devices.");
-    var unsupported = devices.Where(x => x.Behavior is not ("GalaxisShuttle" or "PlcConveyor" or "PlcRgv"))
+    var unsupported = devices.Where(x => x.Behavior is not ("GalaxisShuttle" or "PlcConveyor" or "PlcRgv" or "PlcElevator"))
         .Select(x => x.Behavior).Distinct().Order().ToArray();
     if (unsupported.Length > 0)
         throw new InvalidDataException("No Linux host is configured for project behavior(s): " + string.Join(", ", unsupported) + ". No device was started.");
@@ -132,6 +132,17 @@ static Plan Load(string path)
         var addr = Endpoint(d.Endpoint, true);
         if (!lanes.Any(g => g.Key == addr.Port))
             throw new InvalidDataException($"PlcRgv {d.Id} is on OPC port {addr.Port} but no PlcConveyor shares that port; hang it on the conveyor OPC server.");
+    }
+    foreach (var d in devices.Where(x => x.Behavior == "PlcElevator"))
+    {
+        if (project.OpcNamespace != 3 || string.IsNullOrWhiteSpace(d.ReadNode) || string.IsNullOrWhiteSpace(d.WriteNode)
+            || ProtocolCatalog.Current.Find(d.Protocol) == null)
+            throw new InvalidDataException($"PlcElevator {d.Id} does not have the expected RCS namespace, protocol or configured OPC nodes.");
+        var addr = Endpoint(d.Endpoint, true);
+        if (!lanes.Any(g => g.Key == addr.Port))
+            throw new InvalidDataException($"PlcElevator {d.Id} is on OPC port {addr.Port} but no PlcConveyor shares that port; hang it on the conveyor OPC server.");
+        if (!d.Params.Any(p => p.Key.StartsWith("conveyor", StringComparison.OrdinalIgnoreCase) && int.TryParse(p.Value?.ToString(), out _)))
+            throw new InvalidDataException($"PlcElevator {d.Id} has no conveyor{{layer}} target mapping.");
     }
     var occupied = new HashSet<int>();
     var cars = devices.Where(d => d.Behavior == "GalaxisShuttle").Select(d =>
@@ -368,7 +379,17 @@ static async Task StartOpc(SimProject p, IGrouping<int, ProjectDevice> port, Sta
         p.World?.Register(host);
         stops.Push(() => p.World?.Unregister(d.Id));
     }
-    var extra = rgvHosts.Select(h => h.Endpoint).ToList();
+    // 同一 OPC 端口上的标准提升机：读 DB2 整块，写 DB1 的 16 个单字节节点。
+    var elevatorHosts = ElevatorHosts.Build(p, p.Devices.Where(d => d.Behavior == "PlcElevator" && Endpoint(d.Endpoint, true).Port == port.Key), Log, SimClock.Shared);
+    foreach (var host in elevatorHosts)
+    {
+        stops.Push(host.Dispose);
+        p.World?.Register(host);
+        stops.Push(() => p.World?.Unregister(host.Device));
+    }
+    var extra = rgvHosts.Select(h => h.Endpoint)
+        .Concat(elevatorHosts.SelectMany(h => h.Endpoints))
+        .ToList();
     var data = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
     if (string.IsNullOrWhiteSpace(data)) throw new InvalidDataException("No per-user data directory is available for OPC certificates.");
     var pki = Path.Combine(data, "RgvSimulator", "opc", port.Key.ToString(CultureInfo.InvariantCulture));
@@ -405,6 +426,11 @@ static async Task StartOpc(SimProject p, IGrouping<int, ProjectDevice> port, Sta
     {
         host.Attach(server.NodeManager);
         Log($"PlcRgv {host.Device} attached on OPC port {port.Key} ({host.ReadNodeId})");
+    }
+    foreach (var host in elevatorHosts)
+    {
+        host.Attach(server.NodeManager);
+        Log($"PlcElevator {host.Device} attached on OPC port {port.Key} ({host.ReadNodeId}, {host.WriteEndpoints.Count} byte nodes)");
     }
     // Optional loopback control port: SIM_CONTROL_PORT=9310 enables cargo inject for headless conveyor verification.
     if (int.TryParse(Environment.GetEnvironmentVariable("SIM_CONTROL_PORT"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var controlPort)

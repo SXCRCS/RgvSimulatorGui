@@ -1,0 +1,29 @@
+// 标准提升机（四向车换层）16 字节报文，OPC UA，ns=3;s={server}.{tag}。
+// 口径：StandCodeSXC ElevatorProtocol / S7LiftChannel（2026-12-18）：
+//   DB1 由 WCS 按单字节节点写（头 0、命令体 1~7、入车完成 8=5、出车完成 9=6），这里只登记字段；
+//   DB2 整块 16 字节读回。命令区长度 16 只是字段表校验用，实际写节点在 OpcByteHost 里按字节拆。
+{
+  "name": "plc-elevator-16b",
+  "transport": "opcua",
+  "byteOrder": "big",
+  "command": { "node": "{server}.{writeTag}", "length": 16 },
+  "feedback": { "node": "{server}.{readTag}", "length": 16 },
+  "commandFields": [
+    { "name": "header",      "at": 0, "type": "u8",  "note": "1 下发新命令 / 2 收到完成后应答 / 4 手动复位（先写 0 再写 4）；PLC 收到后清 0" },
+    { "name": "type",        "at": 1, "type": "u8",  "note": "2 取车 / 3 送车" },
+    { "name": "number",      "at": 2, "type": "u16", "note": "任务号 1~30000（大端）" },
+    { "name": "destination", "at": 4, "type": "u32", "note": "目标输送机号（层间线设备号 conveyor{层}，大端）" },
+    { "name": "entryDone",   "at": 8, "type": "u8",  "note": "入车完成：5（车在轿厢停稳后写）" },
+    { "name": "exitDone",    "at": 9, "type": "u8",  "note": "出车完成：6（车离开层间线后写）" }
+  ],
+  "feedbackFields": [
+    { "name": "flag",         "at": 0, "type": "u8",  "note": "固定 1" },
+    { "name": "state",        "at": 1, "type": "u8",  "note": "0 空闲 / 1 执行 / 2 完成 / 其它故障码（30 手动，150 起报警）" },
+    { "name": "instruction",  "at": 2, "type": "u16", "note": "当前任务号（大端）" },
+    { "name": "layer",        "at": 4, "type": "u32", "note": "当前层号（大端）" },
+    { "name": "cabinOccupied","at": 8, "type": "bit", "bit": 0, "note": "轿厢内有物" },
+    { "name": "atLayer",      "at": 8, "type": "bit", "bit": 1, "note": "楼层到位" },
+    { "name": "allowEnter",   "at": 8, "type": "bit", "bit": 2, "note": "允许四向车进入" },
+    { "name": "allowExit",    "at": 8, "type": "bit", "bit": 3, "note": "允许四向车离开" }
+  ]
+}

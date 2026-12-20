@@ -14,7 +14,7 @@ namespace Kean.Tools.RgvSimulatorGui.Protocol
     internal sealed class ProtocolCatalog
     {
         public const string ZhishiRgvName = "zhishi-rgv-1.1", ShicangRgvName = "shicang-rgv", ZhishiHoistName = "zhishi-hoist-2.3", PlcConveyorName = "plc-conveyor-10b",
-            PlcRgvName = "plc-rgv-16b", GalaxisShuttleName = "galaxis-shuttle";
+            PlcRgvName = "plc-rgv-16b", PlcElevatorName = "plc-elevator-16b", GalaxisShuttleName = "galaxis-shuttle";
 
         /// <summary>行为类 → 它要的字段（命令区、反馈区；按字段的 as 名，没有 as 按 name）+ 传输方式 + 缺省字段表</summary>
         private static readonly Dictionary<string, (string[] Command, string[] Feedback, string Transport, string Default)> Behaviors = new(StringComparer.OrdinalIgnoreCase)
@@ -43,6 +43,10 @@ namespace Kean.Tools.RgvSimulatorGui.Protocol
                 new[] { "header", "type", "number", "destination" },
                 new[] { "state", "instruction", "position", "fork1Loaded", "onlineOk" },
                 "opcua", PlcRgvName),
+            ["PlcElevator"] = (
+                new[] { "header", "type", "number", "destination", "entryDone", "exitDone" },
+                new[] { "flag", "state", "instruction", "layer", "cabinOccupied", "atLayer", "allowEnter", "allowExit" },
+                "opcua", PlcElevatorName),
             // yzc GALAXIS 穿梭板（自定义 TCP）：hasRack、taskEndNodeType、异常位等示例版没有的字段不算必要字段
             ["GalaxisShuttle"] = (
                 new[] { "seqNo", "deviceNo", "taskNo", "taskType", "distance", "startX", "startY", "startZ", "endX", "endY", "endZ" },
@@ -75,6 +79,7 @@ namespace Kean.Tools.RgvSimulatorGui.Protocol
         public ProtocolTable ZhishiHoist => Find(ZhishiHoistName);
         public ProtocolTable PlcConveyor => Find(PlcConveyorName);
         public ProtocolTable PlcRgv => Find(PlcRgvName);
+        public ProtocolTable PlcElevator => Find(PlcElevatorName);
         public ProtocolTable GalaxisShuttle => Find(GalaxisShuttleName);
 
         /// <summary>能给某行为类用的全部字段表（界面下拉选字段表用）</summary>

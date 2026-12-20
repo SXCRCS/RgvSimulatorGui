@@ -35,6 +35,7 @@ namespace Kean.Tools.RgvSimulatorGui
             public readonly List<OpcDeviceHost<ShicangRgv>> Cars = new();
             public readonly List<PassiveHost> Passives = new();
             public readonly List<OpcDeviceHost<Handshake>> Handshakes = new();
+            public readonly List<OpcByteHost<PlcElevator>> Elevators = new();
         }
 
         /// <summary>四向车 OPC 服务器的身份：应用 URI 不能和车命名空间同名（同名会把它顶到 ns=1），也不和输送线服务器重名</summary>
@@ -155,11 +156,17 @@ namespace Kean.Tools.RgvSimulatorGui
         /// 起一台 OPC 服务器（一个端口），挂上世仓车和被动设备，登记进项目的交互层。失败时把这些宿主释放掉，返回 null
         /// </summary>
         private async Task<OpcGroup> StartOpcGroupAsync(SimProject project, string label, int port,
-            IReadOnlyList<OpcDeviceHost<ShicangRgv>> cars, IReadOnlyList<PassiveHost> passives, IReadOnlyList<OpcDeviceHost<Handshake>> handshakes = null)
+            IReadOnlyList<OpcDeviceHost<ShicangRgv>> cars, IReadOnlyList<PassiveHost> passives, IReadOnlyList<OpcDeviceHost<Handshake>> handshakes = null,
+            IReadOnlyList<OpcByteHost<PlcElevator>> elevators = null)
         {
             passives ??= Array.Empty<PassiveHost>();
             handshakes ??= Array.Empty<OpcDeviceHost<Handshake>>();
-            var endpoints = cars.Select(h => h.Endpoint).Concat(passives.SelectMany(p => p.Endpoints)).Concat(handshakes.Select(h => h.Endpoint)).ToList();
+            elevators ??= Array.Empty<OpcByteHost<PlcElevator>>();
+            var endpoints = cars.Select(h => h.Endpoint)
+                .Concat(passives.SelectMany(p => p.Endpoints))
+                .Concat(handshakes.Select(h => h.Endpoint))
+                .Concat(elevators.SelectMany(h => h.Endpoints))
+                .ToList();
             var server = await OpcUaFrameServer.StartAsync(HfflIdentity, port, endpoints, Log);
             if (server == null)
             {
@@ -172,6 +179,10 @@ namespace Kean.Tools.RgvSimulatorGui
                     passive.Dispose();
                 }
                 DetachHandshakes(handshakes);
+                foreach (var host in elevators)
+                {
+                    host.Dispose();
+                }
                 RefreshStatus();
                 return null;
             }
@@ -189,6 +200,13 @@ namespace Kean.Tools.RgvSimulatorGui
             AttachPassives(passives, server.NodeManager, project);
             group.Handshakes.AddRange(handshakes);
             AttachHandshakes(handshakes, server.NodeManager, project);
+            group.Elevators.AddRange(elevators);
+            foreach (var host in elevators)
+            {
+                host.Attach(server.NodeManager);
+                project?.World?.Register(host);
+                Log($"PlcElevator {host.Device} 已挂到 OPC 端口 {port}（{host.ReadNodeId}，{host.WriteEndpoints.Count} 个单字节写节点）");
+            }
             int ns = server.NodeManager.DeviceNamespaceIndex;
             if (cars.Count > 0)
             {
@@ -197,6 +215,10 @@ namespace Kean.Tools.RgvSimulatorGui
                 Log($"OPC 四向车已启动（{label}）：{group.Endpoint}，{cars.Count} 台（{first.Device}-{last.Device}），命名空间索引 ns={ns}");
                 Log($"RCS 的 appsettings.json 要把 Connections:OpcUa 里 {first.Server} … {last.Server} 都指到 {group.Endpoint}（右上角「复制 appsettings」可直接拷）");
                 Log($"RCS 订阅：ns={ns};s={first.ReadNodeId}（{first.FrameLength} 字节）；下发写：ns={ns};s={first.WriteNodeId}（{first.Table.Command.FrameBytes} 字节，字段表 {first.Table.Name}）");
+            }
+            else if (elevators.Count > 0)
+            {
+                Log($"OPC 提升机已启动（{label}）：{group.Endpoint}，{elevators.Count} 台，命名空间索引 ns={ns}");
             }
             if (passives.Count > 0)
             {
@@ -299,6 +321,11 @@ namespace Kean.Tools.RgvSimulatorGui
                 }
                 DetachPassives(group.Passives);
                 DetachHandshakes(group.Handshakes);
+                foreach (var host in group.Elevators)
+                {
+                    host.World?.Unregister(host.Device);
+                    host.Dispose();
+                }
                 try { group.Server.Stop(); } catch { }
             }
             _opcGroups.Clear();

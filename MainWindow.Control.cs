@@ -166,6 +166,20 @@ namespace Kean.Tools.RgvSimulatorGui
                         }
                         break;
                     }
+
+                // ===== 标准提升机（OPC）：args.device 指定哪台，args.code 故障码（缺省 150）；清故障由 RCS 复位（头先 0 后 4）=====
+                case "elevator.fault":
+                    {
+                        int device = (int?)args?["device"] ?? 0;
+                        var elevator = _elevators.FirstOrDefault(h => h.Device == device);
+                        if (elevator == null)
+                        {
+                            error = $"没有提升机 {device}";
+                            break;
+                        }
+                        elevator.Host.Update(b => b.TrySetField("state", (int?)args?["code"] ?? 150, out error));
+                        break;
+                    }
                 default:
                     error = $"注入「{name}」不支持";
                     break;
