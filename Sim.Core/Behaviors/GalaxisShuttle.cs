@@ -1,5 +1,6 @@
 using Kean.Tools.RgvSimulatorGui.Protocol;
 using Kean.Tools.RgvSimulatorGui.World;
+using Kean.Tools.RgvSimulatorGui.Interactions;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -24,7 +25,7 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
     /// 7. 换向：方向轴和当前不一样（X↔Y）时先花一个动作时间换向，换向状态 0x24 = 主轨 X 向，0x13 = 子轨 Y 向。
     /// 8. 充电：终点站点类型 5（充电桩）的运动任务做完自动开始充电（小车状态 3，每 2 秒电量 +1），下一条运动任务自动停止充电。
     /// </remarks>
-    internal sealed class GalaxisShuttle : IDeviceBehavior, IFieldEditable
+    internal sealed class GalaxisShuttle : IDeviceBehavior, IFieldEditable, ICargoHolder
     {
         public const int MoveXMinus = 1, MoveXPlus = 2, MoveYMinus = 3, MoveYPlus = 4, LiftTask = 5, LowerTask = 6, SetCoordTask = 7, ReleaseTask = 8,
             EStopTask = 9, ProbeXMinus = 11, ProbeXPlus = 12, ProbeYMinus = 13, ProbeYPlus = 14, RecoverTask = 20;
@@ -620,8 +621,10 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
                     break;
                 case LowerTask:
                     PalletStatus = 0;
-                    Cargo = false;
+                    // 输送线口放货要先把车上的货交给规则（self.cargo 仍须为有货），再清车；
+                    // 普通货位没有交互规则，事件后直接清车。
                     Raised?.Invoke("lower", CellCode);
+                    Cargo = false;
                     break;
                 case ProbeXMinus or ProbeXPlus or ProbeYMinus or ProbeYPlus:
                     if (ProbeFail)
@@ -861,6 +864,10 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
             "tier" or "layer" => _cell.Z,
             "busy" => IsBusy,
             "pallet" => Cargo,
+            // 普通货格模式由 ShelfStock/站台桥自己交接；旧模式（本项目 GUI 的 galaxis-2f-full）
+            // 由交互规则做车↔层间线交接，因此把车上的货暴露给规则。
+            "cargo" => ShelfStock == null && Cargo ? new Cargo { Placeholder = true } : null,
+            "loaded" => Cargo,
             _ => null
         };
 
@@ -872,12 +879,45 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
                     // yzc 随提升机换层：只改实际层，上报的 z 不变，等 RCS 发“设置坐标 7”
                     _cell.Z = Convert.ToInt32(args[0]);
                     break;
+                case "set" when args.Length == 2 && args[0] is string field && field == "loaded":
+                    // 交互规则在“口上没货”的 else 分支会置 loaded=false。
+                    if (ShelfStock == null) Cargo = Expr.Truthy(args[1]);
+                    break;
                 case "abort":
                     Abort();
                     break;
                 default:
                     throw new ArgumentException($"穿梭板没有操作 {operation}");
             }
+        }
+
+        // ===== 车↔输送线口货物交接（普通货格模式仍走 ShelfStock 桥，不启用这里）=====
+
+        public int TransferMs => 0;
+
+        public Cargo PeekCargo() => ShelfStock == null && Cargo ? new Cargo { Placeholder = true } : null;
+
+        public bool CanGive(DeviceKind to) => ShelfStock == null && Cargo;
+
+        public bool CanTake(DeviceKind from) => ShelfStock == null;
+
+        public void BeginTransfer(bool asSource, Cargo cargo) { }
+
+        public void PauseTransfer(bool asSource, bool paused, Cargo cargo) { }
+
+        public void CancelTransfer(bool asSource) { }
+
+        public Cargo GiveCargo(DeviceKind to)
+        {
+            if (ShelfStock != null) return null;
+            var cargo = new Cargo { Placeholder = true };
+            Cargo = false;
+            return cargo;
+        }
+
+        public void TakeCargo(Cargo cargo, DeviceKind from, bool afterTransfer)
+        {
+            if (ShelfStock == null) Cargo = cargo != null;
         }
 
         private void Warn(string message)

@@ -66,6 +66,66 @@ namespace Kean.Tools.RgvSimulatorGui.Interactions
             }
         }
 
+        /// <summary>测试用：队列里还没分派的事件数</summary>
+        public int PendingEventCount => _events.Count;
+
+        /// <summary>测试用：当前仍在跑的规则实例数</summary>
+        public int RunningInstanceCount
+        {
+            get
+            {
+                lock (_lock)
+                {
+                    return _running.Count;
+                }
+            }
+        }
+
+        /// <summary>测试用：当前预约设备数</summary>
+        public int ReservationCount
+        {
+            get
+            {
+                lock (_lock)
+                {
+                    return _reserved.Count;
+                }
+            }
+        }
+
+        /// <summary>
+        /// 测试用：清掉空闲时仍残留的规则实例/事件/预约。
+        /// 只在 WMS 任务已经结束、设备队列清空后调用；用于清除上一单可能留下的 atEnd 等实例，
+        /// 避免下一单车放货时旧的交接实例直接抢跑。清完后调用方仍应 reset 相关输送线。
+        /// </summary>
+        public string ClearPending()
+        {
+            lock (_lock)
+            {
+                var before = _running.ToList();
+                var events = _events.Count;
+                var reservations = _reserved.Count;
+                foreach (var instance in before)
+                {
+                    instance.ClearTransfer();
+                }
+                _running.Clear();
+                _reserved.Clear();
+                while (_events.TryDequeue(out _)) { }
+                while (_gone.TryDequeue(out _)) { }
+                foreach (var handle in _touched.ToList())
+                {
+                    handle.Commit();
+                }
+                _touched.Clear();
+                var detail = string.Join(" | ", before.Select(i =>
+                    $"{i.Id}:{i.Rule.Name}@{i.Self.Id}:{i.CurrentStep?.Text}:{i.Waiting}"));
+                var message = $"ClearPending events={events} instances={before.Count} reservations={reservations} [{detail}]";
+                _log(message);
+                return message;
+            }
+        }
+
         /// <summary>设备发事件（任意线程）：排队，下一次 Pump 分派</summary>
         public void Enqueue(int device, string name, object arg)
         {

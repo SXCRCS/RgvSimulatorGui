@@ -69,6 +69,9 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
         public byte[] LastWrittenBytes;
         public Trace.DeviceTracer Tracer;
 
+        public bool WaitingForCargo => _waitingForCargo;
+        public int RunLeftMs => (int)_runLeftMs;
+
         /// <summary>节点名模板（{server}、{tag}）；项目设备按 appsettings 的 OpcUaNode / project.json 的 nodeTemplate 给</summary>
         public string NodeTemplate = Transport.OpcNodeName.Legacy;
 
@@ -141,12 +144,33 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
 
         public void OnWrite(Fields command)
         {
-            if (command.Int("header") == 2)
+            var header = (int)command.Int("header");
+            var type = (int)command.Int("type");
+            var number = (int)command.Int("number");
+            var destination = (int)command.Int("destination");
+            if (header == 2)
             {
                 Ack();
                 return;
             }
-            Start((int)command.Int("type"), (int)command.Int("number"), (int)command.Int("destination"));
+            // 只有 1=下达 且带有效指令号/类型/目标的帧才是指令。
+            // 2=应答 已在上面处理；0=清空、4=复位、以及没有指令号的空帧都是清除动作，
+            // 不能当 Start(编号0) 执行，否则 12034→12006 这类层间线会在无指令时自动交接，
+            // 让 WMS 的 ConveyorSend 发送检测看到“源已空、目标已满”。
+            if (header != 1)
+            {
+                if (DeviceId is 12032 or 12034 or 12006)
+                    Log($"输送线{DeviceId} 忽略非指令帧 header={header} type={type} number={number} dest={destination}");
+                return;
+            }
+            if (number <= 0 || type <= 0 || destination <= 0)
+            {
+                Log($"输送线{DeviceId} 忽略无效指令 header={header} type={type} number={number} dest={destination}");
+                return;
+            }
+            if (DeviceId is 12032 or 12034 or 12006)
+                Log($"输送线{DeviceId} 收到指令 header=1 type={type} number={number} dest={destination}");
+            Start(type, number, destination);
         }
 
         public void Tick(TimeSpan elapsed)
@@ -198,6 +222,26 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
             _waitingForCargo = false;
             Note = null;
             return null;
+        }
+
+        /// <summary>
+        /// 测试用：把一节输送线彻底清回空闲（含内部“收到指令等货”标志）。
+        /// 仅在一次 WMS 任务已经结束后由测试控制口调用，避免下一单复用同一节时被上一单的残留在位状态提前交接。
+        /// </summary>
+        public void ResetLineToIdle()
+        {
+            HasCargo = false;
+            State = 0;
+            Instruction = 0;
+            Destination = 0;
+            Action = 0;
+            _endAction = 0;
+            _runLeftMs = 0;
+            _waitingForCargo = false;
+            WaitingDownstream = false;
+            InTransfer = false;
+            Reserved = false;
+            Note = null;
         }
 
         /// <summary>WCS 应答（标志位 2）：完成状态下清 DB 区回空闲（有货位保持）；返回是否处理了</summary>
@@ -274,6 +318,20 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
                 return;
             }
             _waitingForCargo = false;
+            if (Instruction == 0)
+            {
+                // 没有有效指令号时绝不能自动交接。否则上一单/空命令留下的“等货再走”状态
+                // 会让 12034 在车刚放货时就把货交给 12006，WMS 随后的 ConveyorSend 发送检测
+                // 就会看到“源已空、目标已满”。把货留在本节目录端头空闲，等 WCS 正式指令。
+                State = 0;
+                Action = 0;
+                _endAction = 0;
+                _runLeftMs = 0;
+                WaitingDownstream = false;
+                Note = "无指令，等WCS";
+                Log($"输送线{DeviceId} 货到端头但没有有效指令号，停住等WCS下指令（目标 {Destination}）");
+                return;
+            }
             if (Destination == DeviceId)
             {
                 Finish("到达目标，货停在本节");

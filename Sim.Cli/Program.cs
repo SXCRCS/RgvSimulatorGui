@@ -2,6 +2,7 @@ using System.Data.Common;
 using System.Globalization;
 using System.Net;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Kean.Tools.RgvSimulatorGui;
@@ -105,7 +106,7 @@ static Plan Load(string path)
         throw new InvalidDataException($"RCS project load failed or used a fallback snapshot ({project.Errors.Count} validation error(s), {project.Warnings.Count} warning(s)). Check the selected profile and the read-only DB config.");
     var devices = project.Devices.Where(x => x.Behavior != null).ToArray();
     if (devices.Length == 0) throw new InvalidDataException("The RCS project selected no configured devices.");
-    var unsupported = devices.Where(x => x.Behavior is not ("GalaxisShuttle" or "PlcConveyor" or "PlcRgv" or "PlcElevator" or "SingleShuttle"))
+    var unsupported = devices.Where(x => x.Behavior is not ("GalaxisShuttle" or "PlcConveyor" or "PlcRgv" or "PlcElevator" or "SingleShuttle" or "Passive"))
         .Select(x => x.Behavior).Distinct().Order().ToArray();
     if (unsupported.Length > 0)
         throw new InvalidDataException("No Linux host is configured for project behavior(s): " + string.Join(", ", unsupported) + ". No device was started.");
@@ -357,6 +358,20 @@ static async Task StartOpc(SimProject p, IGrouping<int, ProjectDevice> port, Sta
             RunMs = Math.Clamp(Number(p.ParamsOf("PlcConveyor"), "runMs", 1500), 250, 60000)
         };
     }).ToList();
+    // Scanners / safety doors are passive raw frames on the same OPC server.  The GUI already
+    // carries them; the headless host must expose them too so scanner->Apply can be tested.
+    var passives = p.Devices
+        .Where(d => d.Behavior == "Passive" && Endpoint(d.Endpoint, true).Port == port.Key)
+        .Where(d => !string.IsNullOrWhiteSpace(d.Params?["readTag"]?.ToString()))
+        .GroupBy(d => (d.Server, ReadTag: d.Params["readTag"].ToString(), d.NodeTemplate))
+        .Select(g => new PassiveHost(
+            p.Name,
+            g.Key.Server,
+            g.Key.ReadTag,
+            g.Select(d => (d.Id, d.Params["writeTag"]?.ToString())).ToList(),
+            Log,
+            g.Key.NodeTemplate))
+        .ToList();
     // Standard 16-byte RGVs that share this OPC port (same S7 connection_1) hang as extra nodes on the conveyor server.
     var rgvDevices = p.Devices.Where(d => d.Behavior == "PlcRgv" && Endpoint(d.Endpoint, true).Port == port.Key).ToArray();
     var rgvHosts = new List<OpcDeviceHost<PlcRgv>>();
@@ -411,6 +426,7 @@ static async Task StartOpc(SimProject p, IGrouping<int, ProjectDevice> port, Sta
     var extra = rgvHosts.Select(h => h.Endpoint)
         .Concat(elevatorHosts.SelectMany(h => h.Endpoints))
         .Concat(shuttleHosts.Select(h => h.Endpoint))
+        .Concat(passives.SelectMany(h => h.Endpoints))
         .ToList();
     var data = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
     if (string.IsNullOrWhiteSpace(data)) throw new InvalidDataException("No per-user data directory is available for OPC certificates.");
@@ -460,6 +476,13 @@ static async Task StartOpc(SimProject p, IGrouping<int, ProjectDevice> port, Sta
         host.Attach(server.NodeManager);
         p.World?.Register(host);
     }
+    foreach (var passive in passives)
+    {
+        passive.World = p.World;
+        passive.Attach(server.NodeManager);
+        p.World?.Register(passive);
+        stops.Push(() => { p.World?.Unregister(passive.Device); passive.Dispose(); });
+    }
     // Optional loopback control port: SIM_CONTROL_PORT=9310 enables cargo inject for headless conveyor verification.
     if (int.TryParse(Environment.GetEnvironmentVariable("SIM_CONTROL_PORT"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var controlPort)
         && controlPort is >= 1 and <= 65535)
@@ -468,20 +491,56 @@ static async Task StartOpc(SimProject p, IGrouping<int, ProjectDevice> port, Sta
         {
             var op = req["op"]?.ToString();
             if (op == "ping") return null;
+            if (op == "rules")
+            {
+                var engine = p.World?.Engine;
+                if (engine == null) return "DATA:no world";
+                var insts = engine.Instances;
+                return "DATA:" +
+                    $"events={engine.PendingEventCount};instances={engine.RunningInstanceCount};reservations={engine.ReservationCount};" +
+                    string.Join(" | ", insts.Select(i => $"{i.Id}:{i.Rule}@{i.Device}:{i.Step}:{i.Waiting}"));
+            }
+            if (op == "clear-rules")
+            {
+                var engine = p.World?.Engine;
+                return "DATA:" + (engine == null ? "no world" : engine.ClearPending());
+            }
+            if (op is "scanner" or "scannerstatus")
+            {
+                if (!int.TryParse(req["device"]?.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var scannerId))
+                    return "device required";
+                var passive = passives.FirstOrDefault(h => h.Members.Any(m => m.Id == scannerId));
+                if (passive == null) return $"passive device {scannerId} not on this OPC port";
+                if (op == "scanner")
+                {
+                    var barcode = req["barcode"]?.ToString() ?? "";
+                    var flag = int.TryParse(req["flag"]?.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var f)
+                        ? f : (barcode.Length > 0 ? 1 : 0);
+                    var text = Encoding.ASCII.GetBytes(barcode);
+                    passive.Update(b =>
+                    {
+                        Array.Clear(b.Data, 0, b.Data.Length);
+                        b.Data[0] = (byte)Math.Clamp(flag, 0, 255);
+                        Array.Copy(text, 0, b.Data, 6, Math.Min(text.Length, b.Data.Length - 6));
+                    });
+                    return null;
+                }
+                string snapshot = null;
+                passive.Read(b => snapshot = $"flag={b.Data[0]};barcode={Encoding.ASCII.GetString(b.Data, 6, Math.Min(21, b.Data.Length - 6)).TrimEnd('\0', ' ')}");
+                return "DATA:" + snapshot;
+            }
             if (op == "status")
             {
                 if (!int.TryParse(req["device"]?.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var statusId))
                     return "device required";
                 var statusDev = devices.FirstOrDefault(d => d.DeviceId == statusId);
                 if (statusDev == null) return $"conveyor {statusId} not on this OPC port";
-                string snapshot = null;
-                line.Update(statusDev, () =>
-                    snapshot = $"state={statusDev.State};cargo={statusDev.HasCargo};dest={statusDev.Destination};instr={statusDev.Instruction};note={statusDev.Note};next={statusDev.Next}");
-                Log($"conveyor-status {statusId}: {snapshot}");
+                string snapshot = line.Read(() =>
+                    $"state={statusDev.State};cargo={statusDev.HasCargo};dest={statusDev.Destination};instr={statusDev.Instruction};note={statusDev.Note};next={statusDev.Next};waiting={statusDev.WaitingForCargo};transfer={statusDev.InTransfer};reserved={statusDev.Reserved};waitDown={statusDev.WaitingDownstream};runLeft={statusDev.RunLeftMs}");
                 // ControlServer only returns ok/error; encode snapshot in error channel with prefix DATA:
                 return "DATA:" + snapshot;
             }
-            if (op is not ("inject" or "ack" or "command"))
+            if (op is not ("inject" or "ack" or "command" or "reset"))
                 return $"unknown op {op}";
             if (!int.TryParse(req["device"]?.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var id))
                 return "device required";
@@ -503,6 +562,13 @@ static async Task StartOpc(SimProject p, IGrouping<int, ProjectDevice> port, Sta
                     target.WaitingDownstream = false;
                     target.Note = null;
                 });
+                return null;
+            }
+            if (op == "reset")
+            {
+                // Test-only: clear a finished conveyor completely (including the private
+                // "waiting for cargo" flag) before the next WMS order reuses it.
+                line.Update(target, () => target.ResetLineToIdle());
                 return null;
             }
             if (op == "ack")
