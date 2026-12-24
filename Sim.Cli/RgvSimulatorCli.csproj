@@ -7,7 +7,5 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Sim.Core/Sim.Core.csproj" AdditionalProperties="EnableRfidTester=false" />
-    <Compile Include="../Devices/OpcUa/ConveyorOpc.cs" Link="OpcUa/ConveyorOpc.cs" />
-    <Compile Include="../GlobalUsings.cs" Link="SimulatorGlobalUsings.cs" />
   </ItemGroup>
 </Project>

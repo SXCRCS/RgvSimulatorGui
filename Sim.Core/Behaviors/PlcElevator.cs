@@ -12,8 +12,11 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
     /// 口径：StandCodeSXC ElevatorProtocol / S7LiftChannel（2026-12-18）。
     /// <para>只模拟 PLC 侧：取车(2) / 送车(3) → 运行 → 完成(2)；收到头 2 应答回空闲；
     /// 收到出车完成 6 后自清字节 8、9（协议口径）。车进 / 出轿厢由标准规则设置 hasCar，反馈位 .0 跟着变。</para>
+    /// <para>托盘换层不走 WCS：输送线把货交到提升机口时，由交互规则叫层（call）、接货、送货。这期间反馈报运行、不到位、不允许进出，
+    /// 托盘在轿厢里时报有物，任务号不动，送完不报完成；WCS 此时下的命令先记着，送完（release）直接转去执行。
+    /// 反过来，从接受取车到收到出车完成 6 之间不给托盘用。</para>
     /// </summary>
-    internal sealed class PlcElevator : IDeviceBehavior, IByteWriteBehavior, IFieldEditable
+    internal sealed class PlcElevator : IDeviceBehavior, IByteWriteBehavior, IFieldEditable, ICargoHolder, IOperationStatus
     {
         private readonly byte[] _command = new byte[16];
         private readonly Dictionary<int, int> _targets;
@@ -28,6 +31,11 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
         private int _commandType;
         private bool _entryDone;
         private bool _hasCar;
+        private Cargo _cargo;               // 轿厢里的托盘
+        private bool _carRun;               // 正在给四向车换层：从接受取车到出车完成 6
+        private bool _palletRun;            // 正在给输送线运托盘：从第一次 call 到 release
+        private bool _calling;              // 叫层还没到
+        private bool _commandWaiting;       // 运托盘期间 WCS 下了命令，等送完再执行
 
         public PlcElevator(int deviceId, ProtocolTable table, string project, IReadOnlyDictionary<int, int> targets,
             int layerMs, int startLayer, Action<string> log = null, SimWorld world = null)
@@ -69,8 +77,15 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
         public bool AllowExit { get; private set; }
         public bool HasCar => _hasCar;
 
-        public bool HasCargo => false;
-        public Cargo PeekCargo() => null;
+        public bool HasCargo => _cargo != null;
+
+        /// <summary>正在给输送线运托盘</summary>
+        public bool PalletRun => _palletRun;
+
+        /// <summary>上报给 WCS 的状态：运托盘期间空闲也报运行</summary>
+        public byte ReportedState => State == 0 && _palletRun ? (byte)1 : State;
+
+        private bool Busy => State == 1 || _palletRun;
 
         // ===== IDeviceBehavior =====
 
@@ -81,9 +96,10 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
 
         public void Tick(TimeSpan elapsed)
         {
-            if (State != 1 || CurrentLayer == TargetLayer)
+            bool moving = _calling || (State == 1 && CurrentLayer != TargetLayer);
+            if (!moving || State >= 30)
             {
-                return;
+                return;                     // 叫层途中故障：停在原地，复位后接着走
             }
             _moveElapsedMs += elapsed.TotalMilliseconds;
             int total = Math.Abs(TargetLayer - _fromLayer);
@@ -91,31 +107,39 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
             CurrentLayer = _fromLayer + Math.Sign(TargetLayer - _fromLayer) * done;
             if (done >= total)
             {
-                CurrentLayer = TargetLayer;
                 Arrive();
             }
+        }
+
+        private void MoveTo(int layer)
+        {
+            _fromLayer = CurrentLayer;
+            TargetLayer = layer;
+            AtFloor = _fromLayer == TargetLayer;
+            _moveElapsedMs = 0;
+            _moveStepMs = Math.Max(1, SimClock.Scale(LayerMs));
         }
 
         public void Fill(Fields feedback)
         {
             feedback["flag"] = 1L;
-            feedback["state"] = (long)State;
+            feedback["state"] = (long)ReportedState;
             feedback["instruction"] = (long)Instruction;
             feedback["layer"] = (long)CurrentLayer;
-            feedback["cabinOccupied"] = _hasCar ? 1L : 0L;
-            feedback["atLayer"] = AtFloor ? 1L : 0L;
-            feedback["allowEnter"] = AllowEnter ? 1L : 0L;
-            feedback["allowExit"] = AllowExit ? 1L : 0L;
+            feedback["cabinOccupied"] = _hasCar || HasCargo ? 1L : 0L;
+            feedback["atLayer"] = AtFloor && !_palletRun ? 1L : 0L;
+            feedback["allowEnter"] = AllowEnter && !_palletRun ? 1L : 0L;
+            feedback["allowExit"] = AllowExit && !_palletRun ? 1L : 0L;
         }
 
         public object Get(string name) => name switch
         {
             "layer" => (long)CurrentLayer,
-            "busy" => State == 1,
-            "ready" => State == 0 && AtFloor && !_hasCar,
+            "busy" => Busy,
+            "ready" => State == 0 && AtFloor && !_hasCar && !_carRun && !_palletRun,
             "hasCar" => _hasCar,
-            "hasCargo" => false,
-            "cargo" => null,
+            "hasCargo" => HasCargo,
+            "cargo" => _cargo,
             "fault" => State >= 30,
             _ => null
         };
@@ -129,10 +153,6 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
                     {
                         SetHasCar(Expr.Truthy(args[1]));
                     }
-                    else if (string.Equals(name, "hasCargo", StringComparison.OrdinalIgnoreCase))
-                    {
-                        // 本协议只做四向车换层，托盘过渡不走 WCS
-                    }
                     else
                     {
                         throw new ArgumentException($"提升机没有状态 {name}");
@@ -141,11 +161,77 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
                 case "setHasCar" when args.Length == 1:
                     SetHasCar(Expr.Truthy(args[0]));
                     break;
+                case "call":
+                    Call(Convert.ToInt32(args[0]));
+                    break;
                 case "release":
+                    ReleasePalletRun();
                     break;
                 default:
                     throw new ArgumentException($"提升机没有操作 {operation}");
             }
+        }
+
+        // ===== 托盘换层（交互规则驱动，WCS 不参与）=====
+
+        private void Call(int layer)
+        {
+            if (!_palletRun)
+            {
+                _palletRun = true;
+                Log($"[提升机{DeviceId}] 开始运托盘");
+            }
+            Log($"[提升机{DeviceId}] 输送线叫层：{CurrentLayer} 层 → {layer} 层{(HasCargo ? "，载货" : "")}");
+            MoveTo(layer);
+            _calling = CurrentLayer != TargetLayer;
+        }
+
+        private void ReleasePalletRun()
+        {
+            if (!_palletRun)
+            {
+                return;
+            }
+            _palletRun = false;
+            _calling = false;
+            TargetLayer = CurrentLayer;
+            AtFloor = true;
+            Log($"[提升机{DeviceId}] 运托盘结束，停在 {CurrentLayer} 层");
+            if (_commandWaiting)
+            {
+                _commandWaiting = false;
+                NewCommand();
+            }
+        }
+
+        public bool Done(string operation) => operation != "call" || !_calling;
+
+        public int TransferMs => 0;     // 按输送线走一格的时间
+
+        public Cargo PeekCargo() => _cargo;
+
+        public bool CanGive(DeviceKind to) => _cargo != null && !_calling && State < 30;
+
+        public bool CanTake(DeviceKind from) => _palletRun && _cargo == null && !_hasCar && !_calling && State < 30;
+
+        public void BeginTransfer(bool asSource, Cargo cargo) { }
+
+        public void PauseTransfer(bool asSource, bool paused, Cargo cargo) { }
+
+        public void CancelTransfer(bool asSource) { }
+
+        public Cargo GiveCargo(DeviceKind to)
+        {
+            var cargo = _cargo;
+            _cargo = null;
+            Log($"[提升机{DeviceId}] {CurrentLayer} 层送出托盘，目标 {cargo?.Destination}");
+            return cargo;
+        }
+
+        public void TakeCargo(Cargo cargo, DeviceKind from, bool afterTransfer)
+        {
+            _cargo = cargo ?? new Cargo();
+            Log($"[提升机{DeviceId}] {CurrentLayer} 层接入托盘，目标 {_cargo.Destination}");
         }
 
         // ===== IByteWriteBehavior：WCS 按单字节写 DB1 =====
@@ -175,6 +261,7 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
                     if (value == 6)
                     {
                         _entryDone = false;
+                        _carRun = false;
                         AllowExit = false;
                         AllowEnter = false;
                         _command[8] = _command[9] = 0;
@@ -188,6 +275,12 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
 
         private void NewCommand()
         {
+            if (_palletRun)
+            {
+                _commandWaiting = true;
+                Log($"[提升机{DeviceId}] 正在运托盘，WCS 命令等送完再执行");
+                return;
+            }
             if (State != 0)
             {
                 Log($"[提升机{DeviceId}] 当前状态 {State}，拒收新命令");
@@ -225,13 +318,10 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
 
             Instruction = (ushort)Math.Clamp(number, 0, 65535);
             _commandType = type;
-            _fromLayer = CurrentLayer;
-            TargetLayer = layer;
             AllowEnter = false;
             AllowExit = false;
-            AtFloor = _fromLayer == TargetLayer;
-            _moveElapsedMs = 0;
-            _moveStepMs = Math.Max(1, SimClock.Scale(LayerMs));
+            _carRun = true;
+            MoveTo(layer);
             State = 1;
             Log($"[提升机{DeviceId}] 受理{(type == 2 ? "取车" : "送车")}，任务号 {Instruction}，目标输送机 {destination}（{layer} 层）");
             if (CurrentLayer == TargetLayer)
@@ -257,19 +347,30 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
                 return;
             }
             State = 0;
-            TargetLayer = CurrentLayer;
-            AtFloor = true;
+            if (!_calling)
+            {
+                TargetLayer = CurrentLayer;
+                AtFloor = true;
+                _moveElapsedMs = 0;
+            }
             AllowEnter = false;
             AllowExit = false;
-            _moveElapsedMs = 0;
+            _carRun = _hasCar;
             Log($"[提升机{DeviceId}] 收到复位 4，故障清除");
         }
 
         private void Arrive()
         {
             CurrentLayer = TargetLayer;
-            State = 2;
             AtFloor = true;
+            if (_calling)
+            {
+                _calling = false;
+                Log($"[提升机{DeviceId}] 叫层到 {CurrentLayer} 层");
+                Raised?.Invoke("arrive", CurrentLayer);
+                return;
+            }
+            State = 2;
             if (_commandType == 2)
             {
                 AllowEnter = true;
@@ -314,7 +415,7 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
             {
                 case "state":
                     State = (byte)Math.Clamp(value, 0, 255);
-                    if (State != 1)
+                    if (State != 1 && !_calling)
                     {
                         TargetLayer = CurrentLayer;
                     }
@@ -324,11 +425,20 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
                     return true;
                 case "layer":
                     CurrentLayer = Math.Clamp((int)value, 1, Math.Max(1, _targets.Values.DefaultIfEmpty(1).Max()));
+                    if (_calling)
+                    {
+                        MoveTo(TargetLayer);    // 叫层途中改层：从新的层接着走
+                        return true;
+                    }
                     TargetLayer = CurrentLayer;
                     AtFloor = true;
                     return true;
                 case "cabinOccupied":
                     _hasCar = value != 0;
+                    if (!_hasCar)
+                    {
+                        _cargo = null;      // 规则中途终止时滞留在轿厢里的托盘也一起清掉
+                    }
                     return true;
                 case "atLayer":
                     AtFloor = value != 0;

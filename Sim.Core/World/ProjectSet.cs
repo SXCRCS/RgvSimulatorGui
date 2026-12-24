@@ -40,7 +40,7 @@ namespace Kean.Tools.RgvSimulatorGui.World
             return Directory.GetDirectories(root)
                 .Select(dir => (Name: Path.GetFileName(dir), Path: Path.Combine(dir, "project.json")))
                 .Where(x => File.Exists(x.Path))
-                .OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase)
+                .OrderBy(x => x.Name, NaturalComparer.Instance)
                 .ToList();
         }
 
@@ -84,6 +84,19 @@ namespace Kean.Tools.RgvSimulatorGui.World
             return colon >= 0 && int.TryParse(text[(colon + 1)..].Trim('/'), out int port) ? port : 0;
         }
 
+        /// <summary>TCP 设备要连的 RCS 服务端地址（host:port 或 tcp://host:port）</summary>
+        public static bool TryParseTcp(string endpoint, out (string Host, int Port) address)
+        {
+            string text = (endpoint ?? "").Trim();
+            if (!text.Contains("://", StringComparison.Ordinal))
+            {
+                text = "tcp://" + text;
+            }
+            bool ok = Uri.TryCreate(text, UriKind.Absolute, out var uri) && uri.Port > 0 && uri.DnsSafeHost.Length > 0;
+            address = ok ? (uri.DnsSafeHost, uri.Port) : default;
+            return ok;
+        }
+
         /// <summary>一台设备在 OPC 服务器上要的节点（读、写）；Modbus 设备没有</summary>
         public static IEnumerable<string> NodesOf(ProjectDevice device)
         {
@@ -113,18 +126,6 @@ namespace Kean.Tools.RgvSimulatorGui.World
                 foreach (var dup in project.Devices.Where(d => d.Behavior != null).GroupBy(d => d.Id).Where(g => g.Count() > 1))
                 {
                     Errors.Add($"[{project.Name}] 设备号 {dup.Key} 重复 {dup.Count()} 次（{string.Join("、", dup.Select(d => d.Behavior))}）");
-                }
-            }
-
-            // 同一个 OPC 口上既有输送线又有世仓车：输送线服务器（界面工程的 ConveyorOpcServer）还挂不了世仓车，先拦下
-            foreach (var project in Projects)
-            {
-                foreach (var port in project.Devices.Where(d => d.Behavior != null && IsOpc(d)).GroupBy(d => PortOf(d.Endpoint)))
-                {
-                    if (port.Any(d => d.Behavior == "PlcConveyor") && port.FirstOrDefault(d => d.Behavior == "ShicangRgv") is { } car)
-                    {
-                        Errors.Add($"[{project.Name}] OPC 端口 {port.Key} 上既有输送线又有世仓车（如车 {car.Id}），暂不支持，把车的连接指到别的端口");
-                    }
                 }
             }
 

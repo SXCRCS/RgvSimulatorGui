@@ -38,7 +38,25 @@ namespace Kean.Tools.RgvSimulatorGui.World
         };
 
         /// <summary>本项目的交互层（界面按项目建，设备启动时登记进来；规则不跨项目）</summary>
-        public Interactions.SimWorld World { get; set; }
+        public Interactions.SimWorld World { get; private set; }
+
+        /// <summary>建交互层并挂到时钟上（clock = null：由调用方自己推进）。规则不跨项目，每个项目一个</summary>
+        public Interactions.SimWorld OpenWorld(SimClock clock, Action<string> log)
+        {
+            World = new Interactions.SimWorld(Map, Docks, RuleSet, log) { Routes = Routes };
+            clock?.Add(World.Engine.Advance);
+            return World;
+        }
+
+        /// <summary>从时钟上摘下来；要先停掉这个项目的设备</summary>
+        public void CloseWorld(SimClock clock)
+        {
+            if (World != null)
+            {
+                clock.Remove(World.Engine.Advance);
+                World = null;
+            }
+        }
 
         public string FilePath { get; private set; }
         public string Name { get; private set; }
@@ -112,11 +130,34 @@ namespace Kean.Tools.RgvSimulatorGui.World
             return project;
         }
 
+        /// <summary>
+        /// 读 project.json。写了 "extends" 就以那份为底，本文件里的顶层项整项覆盖它（现场只差连接、说明的项目共用一份）。
+        /// 里面的相对路径都按本项目自己的目录算，所以地图、设备快照仍是各用各的
+        /// </summary>
+        internal static JsonObject ReadConfig(string path, int depth = 0)
+        {
+            var root = JsonNode.Parse(File.ReadAllText(path), documentOptions: JsonOptions)?.AsObject()
+                       ?? throw new InvalidDataException("不是 JSON 对象");
+            if ((string)root["extends"] is not { Length: > 0 } parent)
+            {
+                return root;
+            }
+            if (depth >= 4)
+            {
+                throw new InvalidDataException("extends 层数太多，可能互相引用了");
+            }
+            var merged = ReadConfig(Resolve(Path.GetDirectoryName(path), parent), depth + 1);
+            foreach (var (key, value) in root)
+            {
+                merged[key] = value?.DeepClone();
+            }
+            return merged;
+        }
+
         private void LoadCore(string path, bool offline, bool readDatabase)
         {
             string folder = Path.GetDirectoryName(path);
-            var root = JsonNode.Parse(File.ReadAllText(path), documentOptions: JsonOptions)?.AsObject()
-                       ?? throw new InvalidDataException("不是 JSON 对象");
+            var root = ReadConfig(path);
             Name = (string)root["project"] ?? Path.GetFileName(folder);
 
             if (root["opcua"] is JsonObject opc)
@@ -802,6 +843,10 @@ namespace Kean.Tools.RgvSimulatorGui.World
                 }
             }
         }
+
+        /// <summary>输送线口和提升机的对接关系</summary>
+        public string DescribeDocks() => string.Join("；", Docks.GroupBy(d => d.Hoist)
+            .Select(g => $"{g.Key}：" + string.Join("、", g.Select(d => $"{d.Tier}层{d.Side} {d.Conveyor}"))));
 
         /// <summary>一行摘要，界面日志用</summary>
         public string Summary()

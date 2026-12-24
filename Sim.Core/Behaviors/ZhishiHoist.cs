@@ -25,7 +25,7 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
     }
 
     /// <summary>
-    /// 智世提升机（协议 V2.3，字段表 zhishi-hoist-2.3），由原 Devices/Hoist.cs 的 HoistBehavior 原样迁来：
+    /// 智世提升机（协议 V2.3，字段表 zhishi-hoist-2.3），由早期界面工程里的 HoistBehavior 原样迁来：
     /// <para>PLC 每 <see cref="ScanMs"/>（250 ms）扫描一次：跳生命计数、处理 WCS 写区（任务 / 交互握手 / 暂停 / 复位 / 任务初始化）、推进平台，
     /// 然后整块刷新反馈区。握手位（updateCode、taskType、taskStatus、stepType、taskUpdate、stepUpdate）是立即写的，其余反馈字段只在扫描时刷新——
     /// 和老代码一样，所以 <see cref="Fill"/> 给的是上一次扫描时的快照。</para>

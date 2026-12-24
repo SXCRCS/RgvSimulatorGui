@@ -36,10 +36,15 @@ An industrial warehouse automation & PLC device simulator built with **.NET 8 + 
 │   ├── Transport/            # Embedded OPC UA server, Modbus TCP slave, Custom TCP framing
 │   ├── Trace/                # Device & message frame tracing
 │   └── World/                # Cell maps, project loader, device hosts, conveyor routing
-├── Devices/                  # OPC UA device adapters
+│       ├── Factories/        # One factory per device kind (shared by the GUI and the CLI)
+│       ├── ProjectBuilder.cs # Builds every device of a project; register new factories here
+│       └── DeviceFleet.cs    # Running devices: start, stop, query
+├── Sim.Cli/                  # Headless entry point
+├── Pages/                    # One UserControl per page (each device kind, field table, rules, settings)
+├── ViewModels/               # Grid rows, KPI cells, navigation items
 ├── config/                   # Project profiles, protocol tables, behaviors, and interaction rules
 ├── Assets/                   # Application icons and UI assets
-└── MainWindow.*.cs           # WPF-UI Fluent frontend (Dashboard, Control, Projects, Galaxis)
+└── MainWindow.xaml(.cs)      # Shell only: navigation, page switching, bottom panel, UI timer
 ```
 
 ---

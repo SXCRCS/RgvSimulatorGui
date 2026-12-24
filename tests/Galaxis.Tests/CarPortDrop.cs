@@ -18,12 +18,14 @@ internal static class CarPortDrop
     {
         var rules = RuleSet.Load(new[] { Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "config", "rules", "standard.json")) }, new List<string>());
         var errors = new List<string>();
-        File.WriteAllText("car-port-drop.csv", CellMap.Header + "\n01-08-10,1,8,10,179,\n01-09-02,1,9,2,196,12034\n");
-        var map = CellMap.Load("car-port-drop.csv", new Dictionary<int, int?>(), Array.Empty<int>(), errors);
+        string file = Path.GetTempFileName();
+        File.WriteAllText(file, CellMap.Header + "\n01-08-10,1,8,10,179,\n01-09-02,1,9,2,196,12034\n");
+        var map = CellMap.Load(file, new Dictionary<int, int?>(), Array.Empty<int>(), errors);
+        File.Delete(file);
         if (errors.Count > 0) throw new Exception(string.Join("；", errors));
         var world = new SimWorld(map, Array.Empty<Dock>(), rules, _ => { });
         var port = new PlcConveyor { DeviceId = 12034, HasCargo = portFull, Table = ProtocolCatalog.Current.PlcConveyor };
-        using var line = new ConveyorLine(new[] { port }, null, SimClock.Shared, world, _ => { });
+        using var line = new ConveyorLine(new[] { port }, SimClock.Shared, world, _ => { });
         line.Start();
         var car = new GalaxisShuttle(1, null) { StepMs = 200, ActionMs = 300 };
         if (!car.TrySetPosition($"{at[..2]}-{at[6..]}-{at[3..5]}") || car.CellCode != at) throw new Exception("车没放到 " + at);

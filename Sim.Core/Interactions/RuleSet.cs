@@ -88,6 +88,7 @@ namespace Kean.Tools.RgvSimulatorGui.Interactions
         public StepType Type;
         public string Text;                 // 步骤原文（追踪、界面显示）
         public Expr Condition;              // check / wait
+        public Expr While;                  // wait：不再成立就不等了，终止实例
         public MemberRef SetTarget;         // set 左边
         public Expr SetValue;               // set 右边
         public MethodCall Call;             // call
@@ -308,6 +309,10 @@ namespace Kean.Tools.RgvSimulatorGui.Interactions
                     case "wait":
                         step.Type = kind == "check" ? StepType.Check : StepType.Wait;
                         step.Condition = parse((string)value, $"{where} {kind}", false);
+                        if (kind == "wait" && obj["while"] is JsonNode whileNode)
+                        {
+                            step.While = parse((string)whileNode, $"{where} while", false);
+                        }
                         break;
                     case "call":
                         step.Type = StepType.Call;

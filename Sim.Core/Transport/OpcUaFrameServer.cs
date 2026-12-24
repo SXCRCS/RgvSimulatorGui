@@ -12,6 +12,25 @@ namespace Kean.Tools.RgvSimulatorGui.Transport
     /// <summary>OPC 服务器的身份：应用 URI、证书名、命名空间（每类设备一套，端口分开）</summary>
     internal sealed record OpcServerIdentity(string ApplicationName, string ApplicationUri, string CertificateName, string NamespaceUri, string Folder);
 
+    /// <summary>
+    /// 各类服务器的身份。应用 URI 绝不能等于命名空间 URI：命名空间表 1 位是给应用 URI 的，同名会把设备命名空间顶到 ns=1，
+    /// RCS 按 3 取节点就是 BadNodeIdUnknown。
+    /// </summary>
+    internal static class OpcServerIdentities
+    {
+        /// <summary>带输送线的 PLC（同一个口上还可以有提升机、穿梭车、扫码器……）</summary>
+        public static readonly OpcServerIdentity Conveyor = new("RGV 模拟器-输送线", "urn:kean:sim:server",
+            "RgvSimulatorGuiConveyor", "urn:kean:sim:conveyor", "Conveyors");
+
+        /// <summary>没有输送线的 OPC 口（世仓四向车、单独的提升机……）</summary>
+        public static readonly OpcServerIdentity Vehicle = new("RGV 模拟器-四向车 OPC", "urn:kean:sim:hffl:server",
+            "RgvSimulatorGuiHfflRgv", "urn:kean:sim:hffl:rgv", "HfflRgv");
+
+        /// <summary>单工位穿梭车页单独起的自测服务器</summary>
+        public static readonly OpcServerIdentity Shuttle = new("RGV 模拟器-单工位穿梭车 OPC", "urn:kean:sim:shuttle:server",
+            "RgvSimulatorGuiSingleShuttle", "urn:kean:sim:shuttle:device", "SingleShuttle");
+    }
+
     /// <summary>OPC 服务器上按节点名读写字节串（设备宿主只认这个，不关心是哪种服务器）</summary>
     internal interface IOpcFramePort
     {
@@ -78,58 +97,46 @@ namespace Kean.Tools.RgvSimulatorGui.Transport
                 references.Add(new NodeStateReference(ReferenceTypeIds.Organizes, false, folder.NodeId));
                 AddPredefinedNode(SystemContext, folder);
 
-                foreach (var endpoint in _endpoints)
+                // 同一个节点 id 只建一个节点：几台设备可以共用一个读标签（三台安全门读同一块），读写也可以是同一个标签（扫码器）。
+                // 先建全部读节点，再挂写节点，这样写标签落在别人的读标签上时也接得住
+                foreach (var endpoint in _endpoints.Where(e => e.ReadNodeId != null && !_readNodes.ContainsKey(e.ReadNodeId)))
                 {
-                    // yzc 节点 id 已存在（设备表写重了）就跳过，不能建两个 NodeId 相同的节点；被动设备可以只有读或只有写
-                    if (endpoint.ReadNodeId != null && !_readNodes.ContainsKey(endpoint.ReadNodeId))
+                    var node = CreateByteNode(endpoint.ReadNodeId, endpoint.ReadDescription, endpoint.InitialRead ?? Array.Empty<byte>());
+                    folder.AddChild(node);
+                    _readNodes[endpoint.ReadNodeId] = node;
+                }
+                foreach (var shared in _endpoints.Where(e => e.WriteNodeId != null).GroupBy(e => e.WriteNodeId))
+                {
+                    if (!_readNodes.TryGetValue(shared.Key, out var node))
                     {
-                        var readNode = CreateByteNode(endpoint.ReadNodeId, endpoint.ReadDescription, endpoint.InitialRead ?? Array.Empty<byte>());
-                        folder.AddChild(readNode);
-                        _readNodes[endpoint.ReadNodeId] = readNode;
+                        var first = shared.First();
+                        node = CreateByteNode(shared.Key, first.WriteDescription, new byte[first.WriteLength]);
+                        folder.AddChild(node);
                     }
-                    if (endpoint.WriteNodeId != null && !_writeNodes.ContainsKey(endpoint.WriteNodeId)
-                        && _readNodes.TryGetValue(endpoint.WriteNodeId, out var shared) && endpoint.WriteNodeId == endpoint.ReadNodeId)
-                    {
-                        // 读写同一个标签（扫描器）：写处理挂在读节点上
-                        var target = endpoint;
-                        shared.OnWriteValue = (ISystemContext context, NodeState state, NumericRange indexRange,
-                            QualifiedName dataEncoding, ref object value, ref StatusCode statusCode, ref DateTime timestamp) =>
-                        {
-                            if (value is byte[] bytes)
-                            {
-                                ((BaseVariableState)state).Value = bytes;
-                                state.ClearChangeMasks(context, false);
-                                target.Written?.Invoke((byte[])bytes.Clone());
-                            }
-                            statusCode = StatusCodes.Good;
-                            timestamp = DateTime.UtcNow;
-                            return ServiceResult.Good;
-                        };
-                        _writeNodes[endpoint.WriteNodeId] = shared;
-                    }
-                    else if (endpoint.WriteNodeId != null && !_writeNodes.ContainsKey(endpoint.WriteNodeId) && !_readNodes.ContainsKey(endpoint.WriteNodeId))
-                    {
-                        var target = endpoint;
-                        var writeNode = CreateByteNode(endpoint.WriteNodeId, endpoint.WriteDescription, new byte[endpoint.WriteLength]);
-                        writeNode.OnWriteValue = (ISystemContext context, NodeState state, NumericRange indexRange,
-                            QualifiedName dataEncoding, ref object value, ref StatusCode statusCode, ref DateTime timestamp) =>
-                        {
-                            if (value is byte[] bytes)
-                            {
-                                ((BaseVariableState)state).Value = bytes;
-                                state.ClearChangeMasks(context, false);
-                                target.Written?.Invoke((byte[])bytes.Clone());
-                            }
-                            statusCode = StatusCodes.Good;
-                            timestamp = DateTime.UtcNow;
-                            return ServiceResult.Good;
-                        };
-                        folder.AddChild(writeNode);
-                        _writeNodes[endpoint.WriteNodeId] = writeNode;
-                    }
+                    node.OnWriteValue = WriteHandler(shared.ToArray());
+                    _writeNodes[shared.Key] = node;
                 }
             }
         }
+
+        /// <summary>WCS 写了节点：更新节点值，交给挂在这个标签上的每一台设备</summary>
+        private static NodeValueEventHandler WriteHandler(OpcFrameEndpoint[] targets) =>
+            (ISystemContext context, NodeState state, NumericRange indexRange,
+                QualifiedName dataEncoding, ref object value, ref StatusCode statusCode, ref DateTime timestamp) =>
+            {
+                if (value is byte[] bytes)
+                {
+                    ((BaseVariableState)state).Value = bytes;
+                    state.ClearChangeMasks(context, false);
+                    foreach (var target in targets)
+                    {
+                        target.Written?.Invoke((byte[])bytes.Clone());
+                    }
+                }
+                statusCode = StatusCodes.Good;
+                timestamp = DateTime.UtcNow;
+                return ServiceResult.Good;
+            };
 
         private BaseDataVariableState CreateByteNode(string identifier, string description, byte[] value)
         {
@@ -267,16 +274,12 @@ namespace Kean.Tools.RgvSimulatorGui.Transport
             return new MasterNodeManager(server, configuration, null, NodeManager);
         }
 
-        /// <summary>缺省的证书目录：项目目录下的 data\pki（不再写 C 盘 AppData）</summary>
-        public static string DefaultPkiRoot => AppPaths.PkiRoot;
-
         /// <summary>
         /// 起服务器：证书没有就建，证书里的应用 URI 不对就删掉自己那套重建；命名空间没落到 3 就重启一次再试。
         /// 失败返回 null（原因写进 log）
         /// </summary>
-        public static async Task<OpcUaFrameServer> StartAsync(OpcServerIdentity identity, int port, IEnumerable<OpcFrameEndpoint> endpoints, Action<string> log, string pkiRoot = null)
+        public static async Task<OpcUaFrameServer> StartAsync(OpcServerIdentity identity, int port, IEnumerable<OpcFrameEndpoint> endpoints, Action<string> log, string pkiRoot)
         {
-            pkiRoot ??= DefaultPkiRoot;
             var list = endpoints.ToList();
             for (int attempt = 0; attempt < 2; attempt++)
             {
@@ -385,12 +388,12 @@ namespace Kean.Tools.RgvSimulatorGui.Transport
                 ApplicationCertificate = new CertificateIdentifier
                 {
                     StoreType = CertificateStoreType.Directory,
-                    StorePath = pkiRoot + "\\own",
+                    StorePath = Path.Combine(pkiRoot, "own"),
                     SubjectName = "CN=" + identity.CertificateName
                 },
-                TrustedIssuerCertificates = new CertificateTrustList { StoreType = CertificateStoreType.Directory, StorePath = pkiRoot + "\\issuers" },
-                TrustedPeerCertificates = new CertificateTrustList { StoreType = CertificateStoreType.Directory, StorePath = pkiRoot + "\\trusted" },
-                RejectedCertificateStore = new CertificateTrustList { StoreType = CertificateStoreType.Directory, StorePath = pkiRoot + "\\rejected" },
+                TrustedIssuerCertificates = new CertificateTrustList { StoreType = CertificateStoreType.Directory, StorePath = Path.Combine(pkiRoot, "issuers") },
+                TrustedPeerCertificates = new CertificateTrustList { StoreType = CertificateStoreType.Directory, StorePath = Path.Combine(pkiRoot, "trusted") },
+                RejectedCertificateStore = new CertificateTrustList { StoreType = CertificateStoreType.Directory, StorePath = Path.Combine(pkiRoot, "rejected") },
                 AutoAcceptUntrustedCertificates = true,
                 AddAppCertToTrustedStore = true,
                 RejectSHA1SignedCertificates = false

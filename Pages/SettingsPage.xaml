@@ -1,0 +1,104 @@
+<pages:AppPage x:Class="Kean.Tools.RgvSimulatorGui.Pages.SettingsPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+             xmlns:local="clr-namespace:Kean.Tools.RgvSimulatorGui"
+             xmlns:pages="clr-namespace:Kean.Tools.RgvSimulatorGui.Pages">
+    <pages:AppPage.Resources>
+        <!-- 多色主题预览卡片样式 -->
+        <Style x:Key="ThemePreviewCard" TargetType="RadioButton">
+            <Setter Property="GroupName" Value="ThemePreset"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Margin" Value="0,0,10,10"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="Bd" CornerRadius="10" Padding="9" BorderThickness="1.5" Width="178"
+                                Background="{DynamicResource SurfaceWellBrush}"
+                                BorderBrush="{DynamicResource SurfaceCardBorderBrush}">
+                            <ContentPresenter/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource AccentTextFillColorPrimaryBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource AccentTextFillColorPrimaryBrush}"/>
+                                <Setter TargetName="Bd" Property="BorderThickness" Value="2"/>
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource RowSelectedBrush}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </pages:AppPage.Resources>
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+        <StackPanel Grid.Row="0" Margin="2,2,0,10">
+            <TextBlock Text="设置" Style="{StaticResource PageTitle}"/>
+            <TextBlock Style="{StaticResource PageSubtitle}" Text="项目数据来源、Google Material 3 主题预设、强调色微调、Modbus 从站绑定地址"/>
+        </StackPanel>
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+            <StackPanel MaxWidth="980" HorizontalAlignment="Left">
+                <!-- 项目 -->
+                <Border Style="{StaticResource Card}" Margin="0,0,0,10">
+                    <DockPanel>
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0,0,0">
+                            <ui:Button x:Name="PickProjectBtn" Content="选择项目" Icon="{ui:SymbolIcon AppsList24}" Appearance="Primary"
+                                       Margin="0,0,8,0" Click="OnPickProjectClick"/>
+                            <ui:Button x:Name="ReloadProjectBtn" Content="重新加载" Icon="{ui:SymbolIcon ArrowSync24}" Click="OnReloadProjectClick"/>
+                        </StackPanel>
+                        <ui:SymbolIcon DockPanel.Dock="Left" Symbol="Database24" FontSize="22" Margin="0,2,14,0" VerticalAlignment="Top"
+                                       Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}"/>
+                        <StackPanel>
+                            <TextBlock Text="项目" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                            <TextBlock Text="支持多选并行加载（都不勾 = 全部停掉）；快照优先的项目正常加载和重载都不会连 RCS 库。"
+                                       Margin="0,2,0,6" Style="{StaticResource Hint}" TextWrapping="Wrap"/>
+                            <TextBlock x:Name="ProjectStatusText" FontSize="12" TextWrapping="Wrap" Text="—"
+                                       FontFamily="Cascadia Mono, Microsoft YaHei UI" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                        </StackPanel>
+                    </DockPanel>
+                </Border>
+
+                <!-- 5 套多彩主题预设 -->
+                <Border Style="{StaticResource Card}" Margin="0,0,0,10">
+                    <DockPanel>
+                        <ui:SymbolIcon DockPanel.Dock="Left" Symbol="Color24" FontSize="22" Margin="0,2,14,0" VerticalAlignment="Top"
+                                       Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}"/>
+                        <StackPanel>
+                            <DockPanel>
+                                <TextBlock x:Name="SchemeNameText" DockPanel.Dock="Right" Style="{StaticResource Hint}"/>
+                                <TextBlock Text="主题预设（Google Material 3）" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                            </DockPanel>
+                            <TextBlock Text="遵循 Google 60-30-10 中性色阶原则：右上角可随时切换，顶部栏、KPI 卡与可视化视图实时联动"
+                                       Margin="0,2,0,10" Style="{StaticResource Hint}"/>
+                            <WrapPanel x:Name="PresetPanel" Margin="0,0,0,6"/>
+                            <TextBlock Text="强调色微调（可选）" FontSize="12" Margin="0,4,0,6" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                            <WrapPanel x:Name="SchemePanel"/>
+                        </StackPanel>
+                    </DockPanel>
+                </Border>
+
+                <!-- 全局：绑定 IP -->
+                <Border Style="{StaticResource Card}" Margin="0,0,0,10">
+                    <DockPanel>
+                        <ComboBox x:Name="IpBox" DockPanel.Dock="Right" Width="200" IsEditable="True" Text="0.0.0.0" VerticalAlignment="Center" Margin="16,0,0,0"/>
+                        <ui:SymbolIcon DockPanel.Dock="Left" Symbol="Router24" FontSize="22" Margin="0,2,14,0" VerticalAlignment="Top"
+                                       Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}"/>
+                        <StackPanel>
+                            <TextBlock Text="Modbus 绑定 IP" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                            <TextBlock Text="四向车、提升机从站共用。0.0.0.0 监听全部网卡，127.0.0.1 只允许本机连；对下次启动生效"
+                                       Margin="0,2,0,0" Style="{StaticResource Hint}" TextWrapping="Wrap"/>
+                        </StackPanel>
+                    </DockPanel>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
+</pages:AppPage>

@@ -1,0 +1,242 @@
+<pages:AppPage x:Class="Kean.Tools.RgvSimulatorGui.Pages.OverviewPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+             xmlns:local="clr-namespace:Kean.Tools.RgvSimulatorGui"
+             xmlns:pages="clr-namespace:Kean.Tools.RgvSimulatorGui.Pages">
+    <pages:AppPage.Resources>
+        <DataTemplate x:Key="MiniAutoChipTemplate" DataType="{x:Type local:AutoFeedRuleVm}">
+            <Border x:Name="Bd" CornerRadius="10" Padding="7,1.5" Margin="0,0,5,0" BorderThickness="1"
+                    Background="{DynamicResource SystemFillColorSolidNeutralBackgroundBrush}"
+                    BorderBrush="{DynamicResource HairlineBrush}">
+                <TextBlock Text="{Binding ChipText}" FontSize="11" FontFamily="Cascadia Mono, Consolas, Microsoft YaHei UI"
+                           Foreground="{DynamicResource TextPrimaryBrush}"/>
+            </Border>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding StateKind}" Value="run">
+                    <Setter TargetName="Bd" Property="Background" Value="{DynamicResource AutoFeedBgBrush}"/>
+                    <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource AccentTextFillColorPrimaryBrush}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding StateKind}" Value="done">
+                    <Setter TargetName="Bd" Property="Background" Value="{DynamicResource CargoOnBgBrush}"/>
+                    <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource CargoOnDotBrush}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding StateKind}" Value="fault">
+                    <Setter TargetName="Bd" Property="Background" Value="{DynamicResource RowFaultBrush}"/>
+                    <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource StripeFaultBrush}"/>
+                </DataTrigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
+    </pages:AppPage.Resources>
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <!-- Row 0: 6 格全仓健康 KPI 条 -->
+        <ItemsControl x:Name="OverviewKpis" Grid.Row="0" Style="{StaticResource KpiStrip}"/>
+
+        <!-- Row 1: 自动放货快捷指挥条（平时纯白克制，开启时淡谷歌蓝激活提示） -->
+        <Border Grid.Row="1" Padding="14,7" Margin="0,0,0,8">
+            <Border.Style>
+                <Style TargetType="Border" BasedOn="{StaticResource Card}">
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding IsChecked, ElementName=OverviewAutoFeedToggle}" Value="True">
+                            <Setter Property="Background" Value="{DynamicResource AutoFeedActiveBgBrush}"/>
+                            <Setter Property="BorderBrush" Value="{DynamicResource AutoFeedActiveBorderBrush}"/>
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </Border.Style>
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
+                    <ui:Button Content="立即放货" Icon="{ui:SymbolIcon Play24}" Margin="0,0,6,0" Padding="9,3" FontSize="12"
+                               Click="OnTriggerAutoFeedClick"/>
+                    <Button Style="{StaticResource MiniChipBtn}" Content="配置点位 →" Margin="0"
+                            Click="OnGoConveyorClick"/>
+                </StackPanel>
+                <WrapPanel VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,10,0">
+                        <ui:SymbolIcon Symbol="Timer24" FontSize="15" Margin="0,0,5,0"
+                                       Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}"/>
+                        <ui:ToggleSwitch x:Name="OverviewAutoFeedToggle" Content="自动放货" FontWeight="SemiBold" FontSize="12.5"/>
+                    </StackPanel>
+                    <TextBlock x:Name="OverviewAutoFeedSummary" FontSize="12" VerticalAlignment="Center" Margin="0,0,10,0"
+                               Foreground="{DynamicResource TextSecondaryBrush}" Text="未配置"/>
+                    <ItemsControl x:Name="OverviewAutoFeedChips" ItemTemplate="{StaticResource MiniAutoChipTemplate}" VerticalAlignment="Center">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <WrapPanel/>
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                    </ItemsControl>
+                </WrapPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- Row 2: 三栏 Bento 实时驾驶舱 -->
+        <Grid Grid.Row="2">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="1.22*"/>
+                <ColumnDefinition Width="1.05*"/>
+                <ColumnDefinition Width="0.93*"/>
+            </Grid.ColumnDefinitions>
+
+            <!-- 左栏：活跃输送线实时流 -->
+            <Border Grid.Column="0" Style="{StaticResource Card}" Padding="0" Margin="0,0,8,0" ClipToBounds="True">
+                <DockPanel>
+                    <DockPanel DockPanel.Dock="Top" Margin="14,10,10,6">
+                        <Button DockPanel.Dock="Right" Style="{StaticResource MiniChipBtn}" x:Name="GoConveyorBtn"
+                                Content="全部输送线 →" Margin="0" Click="OnGoConveyorClick"/>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="活跃输送线" Style="{StaticResource Caption}" Margin="0"/>
+                            <TextBlock x:Name="ActiveConvInfo" Margin="8,0,0,0" Style="{StaticResource Hint}"/>
+                        </StackPanel>
+                    </DockPanel>
+                    <Grid Margin="4,0,4,4">
+                        <DataGrid x:Name="ActiveConveyorGrid" Style="{StaticResource DeviceGrid}" IsReadOnly="True"
+                                  RowStyle="{StaticResource StatusGridRow}">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="点位" Width="Auto" MinWidth="68" SortMemberPath="DeviceId" Binding="{Binding DeviceId}" ElementStyle="{StaticResource CellBold}"/>
+                                <DataGridTemplateColumn Header="状态" Width="Auto" MinWidth="78" SortMemberPath="StateSort" CellTemplate="{StaticResource StatePillCell}"/>
+                                <DataGridTemplateColumn Header="有货" Width="Auto" MinWidth="68" SortMemberPath="HasCargo">
+                                    <DataGridTemplateColumn.CellTemplate>
+                                        <DataTemplate>
+                                            <ToggleButton Style="{StaticResource CargoPillToggle}" Content="有货" Tag="空"
+                                                          IsChecked="{Binding HasCargo, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                        </DataTemplate>
+                                    </DataGridTemplateColumn.CellTemplate>
+                                </DataGridTemplateColumn>
+                                <DataGridTemplateColumn Header="轨道位置" Width="*" MinWidth="90" SortMemberPath="Progress">
+                                    <DataGridTemplateColumn.CellTemplate>
+                                        <DataTemplate>
+                                            <local:ConveyorTrackView Progress="{Binding Progress, Mode=OneWay}"
+                                                                     HasCargo="{Binding HasCargo, Mode=OneWay}"
+                                                                     StateKind="{Binding StateKind, Mode=OneWay}"
+                                                                     Direction="{Binding Action, Mode=OneWay}"
+                                                                     Margin="6,0" VerticalAlignment="Center"/>
+                                        </DataTemplate>
+                                    </DataGridTemplateColumn.CellTemplate>
+                                </DataGridTemplateColumn>
+                                <DataGridTextColumn Header="目标" Width="Auto" MinWidth="58" SortMemberPath="Destination" Binding="{Binding DestinationText}" ElementStyle="{StaticResource CellReadNum}"/>
+                            </DataGrid.Columns>
+                        </DataGrid>
+                        <StackPanel x:Name="ActiveConvEmptyHint" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
+                            <ui:SymbolIcon Symbol="Box24" FontSize="30" HorizontalAlignment="Center" Foreground="{DynamicResource TextMutedBrush}"/>
+                            <TextBlock Text="当前没有有货 / 运行中的输送线" Margin="0,8,0,0" FontSize="12"
+                                       Foreground="{DynamicResource TextSecondaryBrush}"/>
+                            <TextBlock Text="可在上方一键开启自动放货或切到输送线页操作" Margin="0,3,0,0" FontSize="11"
+                                       Foreground="{DynamicResource TextMutedBrush}"/>
+                        </StackPanel>
+                    </Grid>
+                </DockPanel>
+            </Border>
+
+            <!-- 中栏：水平穿梭车双轨 + 垂直提升机竖井 -->
+            <Grid Grid.Column="1" Margin="0,0,8,0">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+
+                <Border Grid.Row="0" Style="{StaticResource Card}" Padding="0" Margin="0,0,0,8" ClipToBounds="True">
+                    <DockPanel>
+                        <DockPanel DockPanel.Dock="Top" Margin="14,10,10,6">
+                            <Button DockPanel.Dock="Right" Style="{StaticResource MiniChipBtn}" Content="穿梭车 →"
+                                    Margin="0" Click="OnGoShuttleClick"/>
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="单工位穿梭车轨道" Style="{StaticResource Caption}" Margin="0"/>
+                                <TextBlock x:Name="OverviewShuttleInfo" Margin="8,0,0,0" Style="{StaticResource Hint}"/>
+                            </StackPanel>
+                        </DockPanel>
+                        <local:ShuttleRailView x:Name="OverviewShuttleRail" Height="118" Margin="10,0,10,10"/>
+                    </DockPanel>
+                </Border>
+
+                <Border Grid.Row="1" Style="{StaticResource Card}" Padding="0" ClipToBounds="True">
+                    <DockPanel>
+                        <DockPanel DockPanel.Dock="Top" Margin="14,10,10,6">
+                            <Button DockPanel.Dock="Right" Style="{StaticResource MiniChipBtn}" Content="提升机 →"
+                                    Margin="0" Click="OnGoHoistClick"/>
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="提升机竖井立面" Style="{StaticResource Caption}" Margin="0"/>
+                                <TextBlock x:Name="OverviewHoistInfo" Margin="8,0,0,0" Style="{StaticResource Hint}"/>
+                            </StackPanel>
+                        </DockPanel>
+                        <local:ElevatorShaftView x:Name="OverviewElevatorShaft" Margin="10,0,10,10"/>
+                    </DockPanel>
+                </Border>
+            </Grid>
+
+            <!-- 右栏：雷达电子库图 + 联动规则与告警 -->
+            <Grid Grid.Column="2">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="1.15*"/>
+                    <RowDefinition Height="0.85*"/>
+                </Grid.RowDefinitions>
+
+                <Border Grid.Row="0" Style="{StaticResource Card}" Padding="0" Margin="0,0,0,8" ClipToBounds="True">
+                    <DockPanel>
+                        <DockPanel DockPanel.Dock="Top" Margin="14,10,10,6">
+                            <Button DockPanel.Dock="Right" Style="{StaticResource MiniChipBtn}" Content="车辆 →"
+                                    Margin="0" Click="OnGoVehiclesClick"/>
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock x:Name="OverviewMapTitle" Text="电子库图" Style="{StaticResource Caption}" Margin="0"/>
+                                <TextBlock x:Name="OverviewMapInfo" Margin="8,0,0,0" Style="{StaticResource Hint}"/>
+                            </StackPanel>
+                        </DockPanel>
+                        <local:MiniMap x:Name="OverviewMiniMap" Margin="10,0,10,10"/>
+                    </DockPanel>
+                </Border>
+
+                <Border Grid.Row="1" Style="{StaticResource Card}" Padding="0" ClipToBounds="True">
+                    <DockPanel>
+                        <DockPanel DockPanel.Dock="Top" Margin="14,10,10,6">
+                            <Button DockPanel.Dock="Right" Style="{StaticResource MiniChipBtn}" Content="规则 →"
+                                    Margin="0" Click="OnGoRuleClick"/>
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="联动规则 / 告警" Style="{StaticResource Caption}" Margin="0"/>
+                                <TextBlock x:Name="OverviewRuleInfo" Margin="8,0,0,0" Style="{StaticResource Hint}"/>
+                            </StackPanel>
+                        </DockPanel>
+                        <Border x:Name="OverviewAlarmStrip" DockPanel.Dock="Bottom" Visibility="Collapsed"
+                                CornerRadius="6" Padding="8,4" Margin="8,0,8,8"
+                                Background="{DynamicResource RowFaultBrush}" BorderBrush="{DynamicResource StripeFaultBrush}" BorderThickness="1">
+                            <TextBlock x:Name="OverviewAlarmText" FontSize="11" FontFamily="Cascadia Mono, Consolas, Microsoft YaHei UI"
+                                       TextTrimming="CharacterEllipsis" Foreground="{DynamicResource SystemFillColorCriticalBrush}"/>
+                        </Border>
+                        <Grid Margin="8,0,8,8">
+                            <ListBox x:Name="OverviewRuleList" Background="Transparent" BorderThickness="0" Padding="0"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Padding="6,4" Margin="0,0,0,3" CornerRadius="6"
+                                                Background="{DynamicResource SurfaceWellBrush}"
+                                                BorderBrush="{DynamicResource HairlineBrush}" BorderThickness="1">
+                                            <DockPanel>
+                                                <TextBlock DockPanel.Dock="Right" Text="{Binding Device}" FontSize="11"
+                                                           FontFamily="Cascadia Mono, Consolas" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}"/>
+                                                <StackPanel Margin="0,0,6,0">
+                                                    <TextBlock Text="{Binding Rule}" FontSize="11.5" FontWeight="SemiBold"
+                                                               TextTrimming="CharacterEllipsis" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                                    <TextBlock Text="{Binding Waiting}" FontSize="10.5"
+                                                               TextTrimming="CharacterEllipsis" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                                </StackPanel>
+                                            </DockPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                            <TextBlock x:Name="OverviewRuleEmpty" Text="暂无正在运行的交接规则实例" FontSize="11.5"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center"
+                                       Foreground="{DynamicResource TextMutedBrush}"/>
+                        </Grid>
+                    </DockPanel>
+                </Border>
+            </Grid>
+        </Grid>
+    </Grid>
+</pages:AppPage>

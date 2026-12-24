@@ -1,9 +1,10 @@
 // 标准交互规则（设计文档第 7.4 节），各项目共用；项目自己的追加 / 覆盖写在项目目录的 rules.json（同名覆盖）。
 // 与设计文档示例的差别（阶段 4 迁移时按老代码定，为了和基线逐帧一致）：
 //   · 车在输送线口放货：when 加 self.cargo != null（车空顶后放下不算放货）
-//   · 输送线交下一节：durationMs 0（老代码货到端头直接交给下一节，下一节再自己跑一节）；一直等到下游空出来（timeoutS 0），本节货被清掉才不等
+//   · 输送线交下一节：不写 durationMs，按输送线走一格的时间——上下两节一起转，货匀速跨过去；一直等到下游空出来（timeoutS 0），本节货被清掉才不等
 //   · 输送线经提升机换层：先等提升机能接、接货口空闲，再预约接货口（老代码接受请求时就预约），再呼叫提升机；
-//     两次 transfer 不写 durationMs，按输送线运行一节的时间；第二次呼叫用 target.layer（货上了提升机后 self 已没货）
+//     等提升机也是一直等，本节货被清掉就不等了（while）；叫层和交接最多 10 分钟，提升机故障期间照算；
+//     两次 transfer 不写 durationMs，按输送线走一格的时间；第二次呼叫用 target.layer（货上了提升机后 self 已没货）
 //   · 按线路（project.json 的 conveyorRoutes）：toward(self, 目标) 是线路上的下一台。下一台是输送线就交过去；是提升机就
 //     叫提升机到本节的层接货、再到下一节的层送货（层取对接关系）。配了线路的项目走这两条，旧的两条在 toward 有值时不触发
 //     （同一事件所有条件成立的规则都会跑，条件要互斥）
@@ -37,33 +38,33 @@
   { "name": "输送线按线路交下一节", "on": "conveyor.atEnd",
     "with": { "nextHop": "toward(self, cargo.destination)" },
     "when": "nextHop != null && nextHop.kind == 'conveyor'",
-    "steps": [ { "transfer": { "from": "self", "to": "nextHop", "wait": true, "durationMs": 0, "timeoutS": 0 } } ] },
+    "steps": [ { "transfer": { "from": "self", "to": "nextHop", "wait": true, "timeoutS": 0 } } ] },
 
   { "name": "输送线按线路过提升机", "on": "conveyor.atEnd",
     "with": { "hoist": "toward(self, cargo.destination)", "target": "toward(hoist, cargo.destination)" },
     "when": "hoist != null && hoist.kind == 'hoist' && target != null",
     "steps": [
-      { "wait": "hoist.ready && !hoist.hasCargo && !hoist.hasCar && target.allowDrop", "timeoutS": 3600 },
+      { "wait": "hoist.ready && !hoist.hasCargo && !hoist.hasCar && target.allowDrop", "while": "cargo != null", "timeoutS": 0 },
       { "set": "target.reserved = true" },
-      { "call": "hoist.call(self.layer)" },
+      { "call": "hoist.call(self.layer)", "timeoutS": 600 },
       { "transfer": { "from": "self", "to": "hoist", "wait": true, "timeoutS": 600 } },
-      { "call": "hoist.call(target.layer)" },
+      { "call": "hoist.call(target.layer)", "timeoutS": 600 },
       { "transfer": { "from": "hoist", "to": "target", "wait": true, "timeoutS": 600 } }
     ] },
 
   { "name": "输送线交下一节", "on": "conveyor.atEnd",
     "when": "toward(self, cargo.destination) == null && next(self) != null && dock(self) == null",
-    "steps": [ { "transfer": { "from": "self", "to": "next(self)", "wait": true, "durationMs": 0, "timeoutS": 0 } } ] },
+    "steps": [ { "transfer": { "from": "self", "to": "next(self)", "wait": true, "timeoutS": 0 } } ] },
 
   { "name": "输送线经提升机换层", "on": "conveyor.atEnd",
     "when": "toward(self, cargo.destination) == null && dock(self) != null && cargo.destination != null && layerOf(cargo.destination) != null && layerOf(cargo.destination) != self.layer",
     "with": { "hoist": "dock(self).hoist", "target": "dockAt(hoist, layerOf(cargo.destination), 'rack')" },
     "steps": [
-      { "wait": "hoist.ready && !hoist.hasCargo && !hoist.hasCar && target.allowDrop", "timeoutS": 3600 },
+      { "wait": "hoist.ready && !hoist.hasCargo && !hoist.hasCar && target.allowDrop", "while": "cargo != null", "timeoutS": 0 },
       { "set": "target.reserved = true" },
-      { "call": "hoist.call(self.layer)" },
+      { "call": "hoist.call(self.layer)", "timeoutS": 600 },
       { "transfer": { "from": "self", "to": "hoist", "wait": true, "timeoutS": 600 } },
-      { "call": "hoist.call(target.layer)" },
+      { "call": "hoist.call(target.layer)", "timeoutS": 600 },
       { "transfer": { "from": "hoist", "to": "target", "wait": true, "timeoutS": 600 } }
     ] }
 ]

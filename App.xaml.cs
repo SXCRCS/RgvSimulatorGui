@@ -9,7 +9,7 @@ namespace Kean.Tools.RgvSimulatorGui
 {
     /// <summary>
     /// 四向车 / 提升机 / 输送线模拟器的可视化外壳（WPF）。
-    /// 协议、行为、传输、追踪在 Sim.Core（子目录 Sim.Core），本工程只做界面（提升机、输送线阶段 4 再迁进 Core）。
+    /// 协议、行为、传输、设备装配、追踪在 Sim.Core（子目录 Sim.Core），本工程只做界面：外壳 MainWindow，每种设备一个页面（Pages）。
     /// 命令行：--no-trace 关追踪；--scenario 文件 按用例 sim 段建设备；--control 端口 本机控制口（故障注入）；
     /// --project 文件 项目配置，可给多个同时跑（不给时先不加载、进界面再选；有 --scenario 时缺省只加载重庆，有 --control 时缺省重庆 + 合肥）；
     /// --offline 只用快照、不连 RCS 库（回放一律走离线）。
@@ -87,7 +87,11 @@ namespace Kean.Tools.RgvSimulatorGui
                 }
             }
             int.TryParse(Option(args, "--control"), out int controlPort);
-            new MainWindow { Scenario = scenario, ControlPort = controlPort, Offline = offline }.Show();
+            var log = new AppLog(Dispatcher);
+            World.SimClock.Shared.Log = log.Write;
+            var fleet = new DeviceFleet(World.SimClock.Shared, log.Write, _ => AppPaths.PkiRoot);
+            var session = new ProjectSession(fleet, log.Write, offline, autoBuild: scenario == null);
+            new MainWindow(log, fleet, session, scenario, controlPort).Show();
         }
 
         /// <summary>取全部 "--名字 值" 的值（可以给多次）</summary>

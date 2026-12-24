@@ -17,14 +17,13 @@ internal static class ConveyorHandoff
 
         for (int round = 1; round <= 2; round++)
         {
-            var routes = ConveyorRoutes.Parse(new System.Text.Json.Nodes.JsonArray { "(12032,12006)", "(12015,12020)" }, new List<string>());
+            var routes = ConveyorRoutes.Parse(new System.Text.Json.Nodes.JsonArray { "(12032,12006)", "(12015,12014)" }, new List<string>());
             var rules = RuleSet.Load(new[] { Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "config", "rules", "standard.json")) }, new List<string>());
             var world = new SimWorld(null, Array.Empty<Dock>(), rules, Log) { Routes = routes };
 
             var a = new PlcConveyor { DeviceId = 12032, Next = 12006, RunMs = 200, Table = ProtocolCatalog.Current.PlcConveyor };
             var b = new PlcConveyor { DeviceId = 12006, RunMs = 200, Table = ProtocolCatalog.Current.PlcConveyor };
-            var pushed = new List<string>();
-            var line = new ConveyorLine(new[] { a, b }, d => pushed.Add($"{d.DeviceId}:{d.State}:{(d.HasCargo ? 1 : 0)}"), SimClock.Shared, world, Log);
+            var line = new ConveyorLine(new[] { a, b }, SimClock.Shared, world, Log);
             line.Start();
 
             // Inject cargo on station 12032 bound for 12006, then command run.
@@ -112,7 +111,7 @@ internal static class ConveyorHandoff
             var world = new SimWorld(null, Array.Empty<Dock>(), rules, _ => { }) { Routes = routes };
             var a = new PlcConveyor { DeviceId = 12032, RunMs = 200, HasCargo = true, Table = ProtocolCatalog.Current.PlcConveyor };
             var b = new PlcConveyor { DeviceId = 12006, RunMs = 200, HasCargo = true, Table = ProtocolCatalog.Current.PlcConveyor };
-            using var line = new ConveyorLine(new[] { a, b }, null, SimClock.Shared, world, _ => { });
+            using var line = new ConveyorLine(new[] { a, b }, SimClock.Shared, world, _ => { });
             line.Start();
             void Go(TimeSpan step, int times)
             {

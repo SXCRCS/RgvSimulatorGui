@@ -1,0 +1,260 @@
+<pages:DevicePage x:Class="Kean.Tools.RgvSimulatorGui.Pages.HoistPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+             xmlns:local="clr-namespace:Kean.Tools.RgvSimulatorGui"
+             xmlns:pages="clr-namespace:Kean.Tools.RgvSimulatorGui.Pages">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <DockPanel Grid.Row="0" Margin="2,2,0,8">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+                <ToggleButton x:Name="HoistShaftToggle" Style="{StaticResource ToggleChip}" Content="竖井图"
+                              IsChecked="True" Margin="0,0,8,0" Padding="10,4" VerticalAlignment="Center"
+                              Checked="OnHoistShaftToggleChanged" Unchecked="OnHoistShaftToggleChanged"
+                              ToolTip="显示或隐藏右侧实时提升机竖井立面图"/>
+                <StackPanel x:Name="HoistButtons" Orientation="Horizontal" VerticalAlignment="Center">
+                    <ToggleButton x:Name="HoistParamsToggle" Style="{StaticResource ToggleChip}" Content="参数"
+                                  Margin="0,0,8,0" Padding="10,4" VerticalAlignment="Center"
+                                  Checked="OnHoistParamsToggleChanged" Unchecked="OnHoistParamsToggleChanged"
+                                  ToolTip="展开或收起 Modbus 提升机启动参数"/>
+                    <ui:Button x:Name="HoistStartBtn" Content="启动" Appearance="Primary" Icon="{ui:SymbolIcon Play24}" Margin="0,0,6,0"
+                               Padding="12,4" Click="OnHoistStartClick" AutomationProperties.Name="启动提升机"/>
+                    <ui:Button x:Name="HoistStopBtn" Content="停止" Icon="{ui:SymbolIcon Stop24}" IsEnabled="False"
+                               Padding="12,4" Click="OnHoistStopClick" AutomationProperties.Name="停止提升机"/>
+                </StackPanel>
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock Text="提升机" Style="{StaticResource PageTitle}" VerticalAlignment="Center"/>
+                <TextBlock x:Name="HoistSubtitle" Margin="12,1,0,0" Style="{StaticResource Hint}" VerticalAlignment="Center"
+                           Text="Modbus TCP 从站 · 协议 V2.3"/>
+            </StackPanel>
+        </DockPanel>
+
+        <!-- 实时指标 -->
+        <ItemsControl x:Name="HoistKpis" Grid.Row="1" Style="{StaticResource KpiStrip}"/>
+
+        <ui:CardExpander x:Name="HoistParams" Grid.Row="2" Margin="0,0,0,8" Visibility="Collapsed" IsExpanded="True"
+                         Icon="{ui:SymbolIcon Options24}" ContentPadding="14,10,14,6">
+            <ui:CardExpander.Header>
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="启动参数" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                    <TextBlock Margin="14,0,0,0" Style="{StaticResource Hint}">
+                        <TextBlock.Text>
+                            <MultiBinding StringFormat="起始端口 {0} · {1} 台 · 共 {2} 层，起始层 {3} · 站号 {4}">
+                                <Binding ElementName="HoistPortBox" Path="Text"/>
+                                <Binding ElementName="HoistCountBox" Path="Text"/>
+                                <Binding ElementName="HoistLayerBox" Path="Text"/>
+                                <Binding ElementName="HoistStartLayerBox" Path="Text"/>
+                                <Binding ElementName="HoistUnitBox" Path="Text"/>
+                            </MultiBinding>
+                        </TextBlock.Text>
+                    </TextBlock>
+                </StackPanel>
+            </ui:CardExpander.Header>
+            <WrapPanel>
+                <StackPanel Style="{StaticResource Field}">
+                    <TextBlock Text="起始端口" Style="{StaticResource FieldCaption}"/>
+                    <ui:TextBox x:Name="HoistPortBox" Width="90" Text="502" ClearButtonEnabled="False"/>
+                </StackPanel>
+                <StackPanel Style="{StaticResource Field}">
+                    <TextBlock Text="台数" Style="{StaticResource FieldCaption}"/>
+                    <ui:TextBox x:Name="HoistCountBox" Width="68" Text="2" ClearButtonEnabled="False" ToolTip="1–8 台"/>
+                </StackPanel>
+                <StackPanel Style="{StaticResource Field}">
+                    <TextBlock Text="总层数" Style="{StaticResource FieldCaption}"/>
+                    <ui:TextBox x:Name="HoistLayerBox" Width="68" Text="3" ClearButtonEnabled="False"/>
+                </StackPanel>
+                <StackPanel Style="{StaticResource Field}">
+                    <TextBlock Text="起始层" Style="{StaticResource FieldCaption}"/>
+                    <ui:TextBox x:Name="HoistStartLayerBox" Width="68" Text="1" ClearButtonEnabled="False"/>
+                </StackPanel>
+                <StackPanel Style="{StaticResource Field}">
+                    <TextBlock Text="站号" Style="{StaticResource FieldCaption}"/>
+                    <ui:TextBox x:Name="HoistUnitBox" Width="68" Text="1" ClearButtonEnabled="False"/>
+                </StackPanel>
+                <StackPanel Style="{StaticResource Field}">
+                    <TextBlock Text="生命计数" Style="{StaticResource FieldCaption}"/>
+                    <ui:ToggleSwitch x:Name="HoistLifeToggle" IsChecked="True" Margin="0,4,0,0"
+                                     Checked="OnHoistLifeChanged" Unchecked="OnHoistLifeChanged"
+                                     ToolTip="每 250ms 让 lifeCount 递增；关掉制造掉线"/>
+                </StackPanel>
+            </WrapPanel>
+        </ui:CardExpander>
+
+        <!-- 动态高度容器 + 右侧实时竖井立面图 -->
+        <Grid Grid.Row="3">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <Grid Grid.Column="0">
+                <Grid.RowDefinitions>
+                    <RowDefinition x:Name="ElevatorRow" Height="0"/>
+                    <RowDefinition x:Name="HoistRow" Height="*"/>
+                </Grid.RowDefinitions>
+
+            <!-- 标准提升机（OPC） -->
+            <Border x:Name="ElevatorCard" Grid.Row="0" Style="{StaticResource Card}" Padding="4,8,4,4" Visibility="Collapsed">
+                <DockPanel>
+                    <DockPanel DockPanel.Dock="Top" Margin="10,0,8,6">
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                            <ui:Button Content="复位" Icon="{ui:SymbolIcon ArrowReset24}" Margin="0,0,6,0" Padding="10,3"
+                                       Click="OnElevatorResetClick" ToolTip="清故障（相当于 WCS 头字节写 4）"/>
+                            <ui:Button Content="清有物" Icon="{ui:SymbolIcon Eraser24}" Padding="10,3"
+                                       Click="OnElevatorClearCargoClick" ToolTip="把选中提升机轿厢有物位清 0"/>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="提升机状态（OPC UA）" Style="{StaticResource Caption}" Margin="0"/>
+                            <TextBlock Text="选中一行后可在下方操作区或右侧按钮控制" Margin="10,0,0,0" Style="{StaticResource Hint}"/>
+                        </StackPanel>
+                    </DockPanel>
+                    <DataGrid x:Name="ElevatorGrid" Style="{StaticResource DeviceGrid}" RowStyle="{StaticResource StatusGridRow}">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="设备号" Width="Auto" MinWidth="78" IsReadOnly="True" SortMemberPath="Device" Binding="{Binding Device}" ElementStyle="{StaticResource CellBold}"/>
+                            <DataGridTemplateColumn Header="连接" Width="Auto" SortMemberPath="Sessions" CellTemplate="{StaticResource ConnPillCell}"/>
+                            <DataGridTemplateColumn Header="状态" Width="Auto" MinWidth="92" SortMemberPath="StateSort" CellTemplate="{StaticResource StatePillCell}"/>
+                            <DataGridTextColumn Header="当前层" Width="Auto" IsReadOnly="True" SortMemberPath="Layer" Binding="{Binding Layer}" ElementStyle="{StaticResource CellReadNum}"/>
+                            <DataGridTextColumn Header="目标层" Width="Auto" IsReadOnly="True" SortMemberPath="TargetLayer" Binding="{Binding TargetLayer}" ElementStyle="{StaticResource CellReadNum}"/>
+                            <DataGridTemplateColumn Header="轿厢" Width="Auto" MinWidth="76" SortMemberPath="CarSort">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <Border x:Name="Bd" Style="{StaticResource Pill}">
+                                            <TextBlock x:Name="Txt" Text="{Binding CarText}" FontSize="11.5"
+                                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+                                        </Border>
+                                        <DataTemplate.Triggers>
+                                            <DataTrigger Binding="{Binding CarTone}" Value="cargo">
+                                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource CargoOnBgBrush}"/>
+                                                <Setter TargetName="Txt" Property="Foreground" Value="{DynamicResource CargoOnFgBrush}"/>
+                                                <Setter TargetName="Txt" Property="FontWeight" Value="SemiBold"/>
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding CarTone}" Value="run">
+                                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource AutoFeedBgBrush}"/>
+                                                <Setter TargetName="Txt" Property="Foreground" Value="{DynamicResource AutoFeedFgBrush}"/>
+                                                <Setter TargetName="Txt" Property="FontWeight" Value="SemiBold"/>
+                                            </DataTrigger>
+                                        </DataTemplate.Triggers>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                            <DataGridTextColumn Header="到位" Width="Auto" IsReadOnly="True" SortMemberPath="AtFloor" Binding="{Binding AtFloorText}" ElementStyle="{StaticResource CellRead}"/>
+                            <DataGridTextColumn Header="允许进车" Width="Auto" IsReadOnly="True" SortMemberPath="AllowEnter" Binding="{Binding AllowEnterText}" ElementStyle="{StaticResource CellRead}"/>
+                            <DataGridTextColumn Header="允许出车" Width="Auto" IsReadOnly="True" SortMemberPath="AllowExit" Binding="{Binding AllowExitText}" ElementStyle="{StaticResource CellRead}"/>
+                            <DataGridTextColumn Header="任务号" Width="Auto" IsReadOnly="True" Binding="{Binding TaskNo}" ElementStyle="{StaticResource CellReadNum}"/>
+                            <DataGridTextColumn Header="OPC 连接" Width="Auto" IsReadOnly="True" SortMemberPath="ServerSortKey" Binding="{Binding Server}" ElementStyle="{StaticResource CellMuted}"/>
+                            <DataGridTextColumn Header="项目" Width="Auto" IsReadOnly="True" Binding="{Binding Project}" ElementStyle="{StaticResource CellMuted}"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </DockPanel>
+            </Border>
+
+            <!-- 智世提升机（Modbus） -->
+            <Border x:Name="HoistCard" Grid.Row="1" Style="{StaticResource Card}" Padding="4,8,4,4">
+                <DockPanel>
+                    <DockPanel DockPanel.Dock="Top" Margin="10,0,8,6">
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                            <ContentControl Content="{StaticResource EditLegendPanel}" Margin="0,0,12,0" Focusable="False"/>
+                            <ComboBox x:Name="HoistPicker" Width="136" FontSize="12" Margin="0,0,10,0" VerticalAlignment="Center"
+                                      ToolTip="下拉选一台提升机，表格自动定位到该行">
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding Device, StringFormat=提升机 {0}}"/>
+                                    </DataTemplate>
+                                </ComboBox.ItemTemplate>
+                            </ComboBox>
+                            <ui:Button Content="复位" Tag="reset" Margin="0,0,6,0" Padding="9,3" Icon="{ui:SymbolIcon ArrowReset24}"
+                                       Click="OnHoistActionClick" ToolTip="清报警并解除暂停（相当于 WCS 写 sysRest=1）"/>
+                            <ui:Button Content="暂停" Tag="pause" Margin="0,0,6,0" Padding="9,3" Icon="{ui:SymbolIcon Pause24}"
+                                       Click="OnHoistActionClick" ToolTip="相当于 WCS 写 sysStop=1"/>
+                            <ui:Button Content="继续" Tag="resume" Padding="9,3" Icon="{ui:SymbolIcon Play24}"
+                                       Click="OnHoistActionClick" ToolTip="相当于 WCS 写 sysStop=2"/>
+                        </StackPanel>
+                        <TextBlock Text="提升机状态（Modbus）" Style="{StaticResource Caption}" Margin="0" VerticalAlignment="Center"/>
+                    </DockPanel>
+                    <Grid>
+                        <DataGrid x:Name="HoistGrid" Style="{StaticResource DeviceGrid}" RowStyle="{StaticResource StatusGridRow}">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="设备号" Width="Auto" IsReadOnly="True" SortMemberPath="Device" Binding="{Binding Device}" ElementStyle="{StaticResource CellBold}"/>
+                                <DataGridTemplateColumn Header="连接" Width="Auto" SortMemberPath="Clients" CellTemplate="{StaticResource ConnPillCell}"/>
+                                <DataGridTextColumn Header="端口" Width="Auto" IsReadOnly="True" Binding="{Binding Port}" ElementStyle="{StaticResource CellReadNum}"/>
+                                <DataGridComboBoxColumn Header="模式" Width="Auto" SortMemberPath="Model" SelectedValuePath="Value" DisplayMemberPath="Text" CellStyle="{StaticResource EditCell}"
+                                                        SelectedValueBinding="{Binding Model, UpdateSourceTrigger=PropertyChanged}"
+                                                        ItemsSource="{x:Static local:HoistOptions.ModelOptions}"/>
+                                <DataGridTextColumn Header="就绪" Width="Auto" IsReadOnly="True" SortMemberPath="Ready" Binding="{Binding ReadyText}" ElementStyle="{StaticResource CellRead}"/>
+                                <DataGridTextColumn Header="系统状态" Width="Auto" IsReadOnly="True" SortMemberPath="SysStatus" Binding="{Binding SysStatusText}" ElementStyle="{StaticResource CellRead}"/>
+                                <DataGridTextColumn Header="当前层" Width="Auto" Binding="{Binding Layer}" CellStyle="{StaticResource EditCell}" ElementStyle="{StaticResource CellEditNum}" EditingElementStyle="{StaticResource CellEditBoxNum}"/>
+                                <DataGridTextColumn Header="层数" Width="Auto" IsReadOnly="True" Binding="{Binding LayerCount}" ElementStyle="{StaticResource CellReadNum}"/>
+                                <DataGridTextColumn Header="平台 mm" Width="Auto" IsReadOnly="True" Binding="{Binding PlatformPos}" ElementStyle="{StaticResource CellReadNum}"/>
+                                <DataGridTextColumn Header="链条" Width="Auto" IsReadOnly="True" SortMemberPath="ChainRun" Binding="{Binding ChainText}" ElementStyle="{StaticResource CellRead}"/>
+                                <DataGridTextColumn Header="输送线交接" Width="Auto" IsReadOnly="True" Binding="{Binding TransferText}" ElementStyle="{StaticResource CellRead}"/>
+                                <DataGridComboBoxColumn Header="托盘" Width="Auto" SortMemberPath="Cargo" SelectedValuePath="Value" DisplayMemberPath="Text" CellStyle="{StaticResource EditCell}"
+                                                        SelectedValueBinding="{Binding Cargo, UpdateSourceTrigger=PropertyChanged}"
+                                                        ItemsSource="{x:Static local:HoistOptions.PresenceOptions}"/>
+                                <DataGridComboBoxColumn Header="有车" Width="Auto" SortMemberPath="Vehicle" SelectedValuePath="Value" DisplayMemberPath="Text" CellStyle="{StaticResource EditCell}"
+                                                        SelectedValueBinding="{Binding Vehicle, UpdateSourceTrigger=PropertyChanged}"
+                                                        ItemsSource="{x:Static local:HoistOptions.PresenceOptions}"/>
+                                <DataGridTextColumn Header="报警类型" Width="Auto" Binding="{Binding WarnType}" CellStyle="{StaticResource EditCell}" ElementStyle="{StaticResource CellEditNum}" EditingElementStyle="{StaticResource CellEditBoxNum}"/>
+                                <DataGridTextColumn Header="报警码" Width="Auto" Binding="{Binding WarnCode}" CellStyle="{StaticResource EditCell}" ElementStyle="{StaticResource CellEditNum}" EditingElementStyle="{StaticResource CellEditBoxNum}"/>
+                                <DataGridTextColumn Header="任务号" Width="Auto" IsReadOnly="True" Binding="{Binding CurrentTaskCode}" ElementStyle="{StaticResource CellReadNum}"/>
+                                <DataGridTextColumn Header="任务类型" Width="Auto" IsReadOnly="True" Binding="{Binding CurrentTaskType}" ElementStyle="{StaticResource CellReadNum}"/>
+                                <DataGridTextColumn Header="生命计数" Width="Auto" MinWidth="80" IsReadOnly="True" Binding="{Binding LifeCount}" ElementStyle="{StaticResource CellMono}"/>
+                                <DataGridTextColumn Header="项目" Width="Auto" IsReadOnly="True" Binding="{Binding Project}" ElementStyle="{StaticResource CellMuted}"/>
+                            </DataGrid.Columns>
+                        </DataGrid>
+                        <StackPanel x:Name="HoistEmptyHint" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,36,0,0" IsHitTestVisible="False">
+                            <ui:SymbolIcon Symbol="ArrowBidirectionalUpDown24" FontSize="38" HorizontalAlignment="Center" Foreground="{DynamicResource TextFillColorDisabledBrush}"/>
+                            <TextBlock Text="提升机未启动，点右上角「启动」" Margin="0,10,0,0" Foreground="{DynamicResource TextFillColorTertiaryBrush}"/>
+                        </StackPanel>
+                    </Grid>
+                </DockPanel>
+            </Border>
+            </Grid>
+
+            <!-- 右侧实时竖井立面图 -->
+            <Border x:Name="HoistShaftCard" Grid.Column="1" Style="{StaticResource Card}" Padding="10,8" Margin="8,0,0,0" Width="286">
+                <DockPanel>
+                    <DockPanel DockPanel.Dock="Top" Margin="2,0,2,6">
+                        <TextBlock x:Name="HoistShaftInfo" DockPanel.Dock="Right" Style="{StaticResource Hint}"/>
+                        <TextBlock Text="竖井立面图" Style="{StaticResource Caption}" Margin="0" VerticalAlignment="Center"/>
+                    </DockPanel>
+                    <local:ElevatorShaftView x:Name="HoistShaftPanel"/>
+                </DockPanel>
+            </Border>
+        </Grid>
+    </Grid>
+
+    <!-- 底部「选中提升机操作」面板 -->
+    <pages:DevicePage.Ops>
+        <StackPanel x:Name="HoistOpsPanel" IsEnabled="False">
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                <ui:SymbolIcon Symbol="ArrowBidirectionalUpDown24" FontSize="15" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}"/>
+                <TextBlock x:Name="HoistOpsTitle" Text="选中提升机操作（先在上表选中一行）" Margin="7,0,0,0" FontWeight="SemiBold"
+                           Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
+            </StackPanel>
+            <WrapPanel x:Name="ElevatorOpsRow" Visibility="Collapsed">
+                <ui:Button Content="复位（清故障）" Appearance="Primary" Style="{StaticResource OpButton}"
+                           Icon="{ui:SymbolIcon ArrowReset24}" Click="OnElevatorResetClick"/>
+                <ui:Button Content="置故障 150" Appearance="Danger" Style="{StaticResource OpButton}"
+                           Icon="{ui:SymbolIcon Warning24}" Click="OnElevatorFaultClick"/>
+                <Border Style="{StaticResource VSep}"/>
+                <ui:Button Content="清轿厢有物" Style="{StaticResource OpButton}"
+                           Icon="{ui:SymbolIcon Eraser24}" Click="OnElevatorClearCargoClick"
+                           ToolTip="清除轿厢内残留托盘有物位（相当于字段表把有物改为 0）"/>
+            </WrapPanel>
+            <WrapPanel x:Name="ModbusHoistOpsRow" Visibility="Visible">
+                <ui:Button Content="复位" Tag="reset" Style="{StaticResource OpButton}"
+                           Icon="{ui:SymbolIcon ArrowReset24}" Click="OnHoistActionClick"/>
+                <ui:Button Content="暂停" Tag="pause" Style="{StaticResource OpButton}"
+                           Icon="{ui:SymbolIcon Pause24}" Click="OnHoistActionClick"/>
+                <ui:Button Content="继续" Tag="resume" Style="{StaticResource OpButton}"
+                           Icon="{ui:SymbolIcon Play24}" Click="OnHoistActionClick"/>
+            </WrapPanel>
+        </StackPanel>
+    </pages:DevicePage.Ops>
+</pages:DevicePage>

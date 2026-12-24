@@ -1,0 +1,166 @@
+<pages:AppPage x:Class="Kean.Tools.RgvSimulatorGui.Pages.FieldPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+             xmlns:local="clr-namespace:Kean.Tools.RgvSimulatorGui"
+             xmlns:pages="clr-namespace:Kean.Tools.RgvSimulatorGui.Pages">
+    <pages:AppPage.Resources>
+        <!-- 字段表一行：偏移 · 字段名（下面一行说明）· 类型 · 值（可改的是小输入框） -->
+        <Style x:Key="FieldHead" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="11.5"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextFillColorTertiaryBrush}"/>
+        </Style>
+        <DataTemplate x:Key="FieldRowTemplate">
+            <Border x:Name="Bd" Padding="14,5" Background="Transparent" BorderThickness="0,0,0,1" BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}">
+                <Grid MinHeight="30">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="56"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="64"/>
+                        <ColumnDefinition Width="150"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="{Binding OffsetText}" VerticalAlignment="Center" FontFamily="Cascadia Mono, Consolas" FontSize="11.5"
+                               Foreground="{DynamicResource TextFillColorTertiaryBrush}"/>
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,10,0">
+                        <TextBlock Text="{Binding Name}" FontFamily="Cascadia Mono, Consolas, Microsoft YaHei UI" FontSize="12.5" FontWeight="SemiBold"
+                                   TextTrimming="CharacterEllipsis" Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
+                        <TextBlock x:Name="Note" Text="{Binding Note}" FontSize="11.5" TextTrimming="CharacterEllipsis" Margin="0,1,0,0"
+                                   ToolTip="{Binding Note}" Foreground="{DynamicResource TextFillColorTertiaryBrush}"/>
+                    </StackPanel>
+                    <Border Grid.Column="2" CornerRadius="4" Padding="6,1" VerticalAlignment="Center" HorizontalAlignment="Left"
+                            Background="{DynamicResource SystemFillColorSolidNeutralBackgroundBrush}">
+                        <TextBlock Text="{Binding TypeText}" FontFamily="Cascadia Mono, Consolas" FontSize="11" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+                    </Border>
+                    <TextBox Grid.Column="3" Style="{StaticResource CellMonoBox}" Height="28" Margin="10,0,0,0" VerticalAlignment="Center"
+                             IsReadOnly="{Binding ReadOnly}" Focusable="{Binding Editable}" ToolTip="{Binding ValueTip}"
+                             Text="{Binding Value, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
+                             GotFocus="OnFieldBoxGotFocus" LostFocus="OnFieldBoxLostFocus" KeyDown="OnFieldBoxKeyDown"/>
+                </Grid>
+            </Border>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding Note}" Value="">
+                    <Setter TargetName="Note" Property="Visibility" Value="Collapsed"/>
+                </DataTrigger>
+                <Trigger SourceName="Bd" Property="IsMouseOver" Value="True">
+                    <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SubtleFillColorTertiaryBrush}"/>
+                </Trigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
+    </pages:AppPage.Resources>
+
+    <!-- 反馈（PLC→WCS，可改）和命令（WCS→PLC 最近一帧，只读）左右两栏 -->
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+        <DockPanel Grid.Row="0" Margin="2,2,0,8">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+                <ToggleButton x:Name="FieldEditableOnlyToggle" Style="{StaticResource ToggleChip}" Content="仅可改"
+                              Checked="OnFieldFilterChanged" Unchecked="OnFieldFilterChanged"
+                              ToolTip="只显示反馈区中可直接手动修改的字段"/>
+                <ToggleButton x:Name="FieldNonZeroToggle" Style="{StaticResource ToggleChip}" Content="仅非零" Margin="0,0,8,0"
+                              Checked="OnFieldFilterChanged" Unchecked="OnFieldFilterChanged"
+                              ToolTip="隐藏值为 0 或空的字段，快速定位活跃数据"/>
+                <ui:TextBox x:Name="FieldSearchBox" Width="180" Margin="0,0,8,0" Padding="8,3" FontSize="12"
+                            PlaceholderText="搜索字段名 / 说明" Icon="{ui:SymbolIcon Search24}"
+                            TextChanged="OnFieldSearchChanged"/>
+                <ComboBox x:Name="FieldDeviceBox" Width="220" FontSize="12" VerticalAlignment="Center"
+                          SelectionChanged="OnFieldDeviceChanged" ToolTip="选一台在跑的设备"/>
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock Text="字段表" Style="{StaticResource PageTitle}" VerticalAlignment="Center"/>
+                <TextBlock Margin="12,1,0,0" Style="{StaticResource Hint}" VerticalAlignment="Center"
+                           Text="按协议字段表自动生成 · 回车即生效"/>
+            </StackPanel>
+        </DockPanel>
+        <DockPanel Grid.Row="1" Margin="4,0,4,10">
+            <TextBlock x:Name="FieldErrorText" DockPanel.Dock="Right" FontSize="12" VerticalAlignment="Center"
+                       Foreground="{DynamicResource SystemFillColorCriticalBrush}"/>
+            <TextBlock x:Name="FieldTitle" Text="字段表" Style="{StaticResource Caption}" Margin="0" VerticalAlignment="Center"/>
+        </DockPanel>
+        <Grid Grid.Row="2">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="10"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <Border Grid.Column="0" Style="{StaticResource Card}" Padding="0">
+                <DockPanel>
+                    <DockPanel DockPanel.Dock="Top" Margin="14,11,14,8">
+                        <TextBlock x:Name="FeedbackCountText" DockPanel.Dock="Right" Style="{StaticResource Hint}"/>
+                        <StackPanel Orientation="Horizontal" ToolTip="PLC 发给 WCS 的状态，就是 RCS 读到 / 订阅到的值；带框的可以直接改">
+                            <Border CornerRadius="4" Padding="7,1" Background="{DynamicResource RowSelectedBrush}" VerticalAlignment="Center">
+                                <TextBlock Text="反馈" FontWeight="SemiBold" FontSize="12" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}"/>
+                            </Border>
+                            <TextBlock Text="PLC → WCS" Margin="8,0,0,0" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="FeedbackLayoutText" Margin="10,0,0,0" Style="{StaticResource Hint}" FontFamily="Cascadia Mono, Consolas, Microsoft YaHei UI"/>
+                        </StackPanel>
+                    </DockPanel>
+                    <Grid DockPanel.Dock="Top" Margin="14,0,14,0" Height="26">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="56"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="64"/>
+                            <ColumnDefinition Width="150"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="偏移" Style="{StaticResource FieldHead}"/>
+                        <TextBlock Grid.Column="1" Text="字段" Style="{StaticResource FieldHead}"/>
+                        <TextBlock Grid.Column="2" Text="类型" Style="{StaticResource FieldHead}"/>
+                        <TextBlock Grid.Column="3" Text="值" Margin="10,0,0,0" Style="{StaticResource FieldHead}"/>
+                    </Grid>
+                    <Border DockPanel.Dock="Top" Height="1" Background="{DynamicResource DividerStrokeColorDefaultBrush}"/>
+                    <Grid>
+                        <ScrollViewer x:Name="FeedbackScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                            <ItemsControl x:Name="FeedbackList" ItemTemplate="{StaticResource FieldRowTemplate}" Focusable="False"/>
+                        </ScrollViewer>
+                    </Grid>
+                </DockPanel>
+            </Border>
+            <Border Grid.Column="2" Style="{StaticResource Card}" Padding="0">
+                <DockPanel>
+                    <DockPanel DockPanel.Dock="Top" Margin="14,11,14,8">
+                        <TextBlock x:Name="CommandCountText" DockPanel.Dock="Right" Style="{StaticResource Hint}"/>
+                        <StackPanel Orientation="Horizontal" ToolTip="WCS 最近写进来的一帧，按字段表解开；只读">
+                            <Border CornerRadius="4" Padding="7,1" Background="{DynamicResource RowSelectedBrush}" VerticalAlignment="Center">
+                                <TextBlock Text="命令" FontWeight="SemiBold" FontSize="12" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}"/>
+                            </Border>
+                            <TextBlock Text="WCS → PLC" Margin="8,0,0,0" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="CommandLayoutText" Margin="10,0,0,0" Style="{StaticResource Hint}" FontFamily="Cascadia Mono, Consolas, Microsoft YaHei UI"/>
+                        </StackPanel>
+                    </DockPanel>
+                    <Grid DockPanel.Dock="Top" Margin="14,0,14,0" Height="26">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="56"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="64"/>
+                            <ColumnDefinition Width="150"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="偏移" Style="{StaticResource FieldHead}"/>
+                        <TextBlock Grid.Column="1" Text="字段" Style="{StaticResource FieldHead}"/>
+                        <TextBlock Grid.Column="2" Text="类型" Style="{StaticResource FieldHead}"/>
+                        <TextBlock Grid.Column="3" Text="值" Margin="10,0,0,0" Style="{StaticResource FieldHead}"/>
+                    </Grid>
+                    <Border DockPanel.Dock="Top" Height="1" Background="{DynamicResource DividerStrokeColorDefaultBrush}"/>
+                    <Grid>
+                        <ScrollViewer x:Name="CommandScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                            <ItemsControl x:Name="CommandList" ItemTemplate="{StaticResource FieldRowTemplate}" Focusable="False"/>
+                        </ScrollViewer>
+                    <StackPanel x:Name="CommandEmptyHint" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="20,0" IsHitTestVisible="False" Visibility="Collapsed">
+                        <ui:SymbolIcon Symbol="ArrowDownload24" FontSize="34" HorizontalAlignment="Center" Foreground="{DynamicResource TextFillColorDisabledBrush}"/>
+                        <TextBlock x:Name="CommandEmptyText" Text="还没收到 WCS 写入的命令" Margin="0,10,0,0" TextAlignment="Center" TextWrapping="Wrap"
+                                   Foreground="{DynamicResource TextFillColorTertiaryBrush}"/>
+                    </StackPanel>
+                    </Grid>
+                </DockPanel>
+            </Border>
+            <StackPanel x:Name="FieldEmptyHint" Grid.ColumnSpan="3" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
+                <ui:SymbolIcon Symbol="Table24" FontSize="40" HorizontalAlignment="Center" Foreground="{DynamicResource TextFillColorDisabledBrush}"/>
+                <TextBlock Text="还没有设备在跑，先到别的页启动" Margin="0,10,0,0" Foreground="{DynamicResource TextFillColorTertiaryBrush}"/>
+            </StackPanel>
+        </Grid>
+    </Grid>
+</pages:AppPage>

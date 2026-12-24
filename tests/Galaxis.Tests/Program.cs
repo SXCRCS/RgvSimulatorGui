@@ -14,6 +14,7 @@ ProtocolCatalog.Current = ProtocolCatalog.Load();
 ConveyorHandoff.Run();
 ElevatorSimulation.Run();
 CarPortDrop.Run();
+FaultScenarios.ClockErrors();
 var table = ProtocolCatalog.Current.GalaxisShuttle;
 var car = new GalaxisShuttle(1, null) { StepMs = 200, ActionMs = 300, AcceptHoldMs = 1000 };
 using var host = new TcpDeviceHost<GalaxisShuttle>(1, table, car, "127.0.0.1", 6100, null, null);
@@ -172,12 +173,17 @@ if (root != null)
     // 单工位穿梭车行为、16 字节协议编解码、输送线货位联动及 standard-plc / 多项目加载校验。
     SimClock.Speed = 1;
     CheckSingleShuttle(root);
+    CargoFlow.Run(root, "galaxis-2f-v4");
+    CargoFlow.Run(root, "galaxis-2f-full");
+    FaultScenarios.Run(root, "galaxis-2f-v4");
+    FaultScenarios.Run(root, "galaxis-2f-full");
 }
 
 if (args.Contains("--tcp"))
 {
     SimClock.Speed = 1;
     await CheckLoopback(table);
+    await OpcStationTest.RunAsync();
 }
 
 static string FindRepoRoot()
@@ -254,11 +260,11 @@ static void CheckSingleShuttle(string root)
     Check(shuttleTable != null && shuttleTable.Command.FrameBytes == 16 && shuttleTable.Feedback.FrameBytes == 16,
         "single-shuttle-16b 字段表应加载且命令/反馈各 16 字节");
 
-    // 1. 构造 SimWorld，挂载输送线 12020（有货）与 12004（空）+ 单工位穿梭车 11001（停靠 12010 = 6000 mm）
+    // 1. 构造 SimWorld，挂载输送线 12014（有货）与 12004（空）+ 单工位穿梭车 11001（停靠 12010 = 6000 mm）
     var world = new SimWorld(null, null, null, null);
-    var conv12020 = new PlcConveyor { DeviceId = 12020, Server = "S7 connection_1", ReadTag = "DB2.176,b,10", WriteTag = "DB1.176,b,10", HasCargo = true };
+    var conv12014 = new PlcConveyor { DeviceId = 12014, Server = "S7 connection_1", ReadTag = "DB2.176,b,10", WriteTag = "DB1.176,b,10", HasCargo = true };
     var conv12004 = new PlcConveyor { DeviceId = 12004, Server = "S7 connection_1", ReadTag = "DB2.46,b,10", WriteTag = "DB1.46,b,10", HasCargo = false };
-    using var line = new ConveyorLine(new[] { conv12020, conv12004 }, null, null, world, null);
+    using var line = new ConveyorLine(new[] { conv12014, conv12004 }, null, world, null);
     line.Start();
 
     var rgv = new SingleShuttle(11001) { World = world, SpeedMmPerSec = 1000, ForkMs = 500, AcceptHoldMs = 200, ReportStepMm = 50 };
@@ -272,10 +278,10 @@ static void CheckSingleShuttle(string root)
     Check(BinaryPrimitives.ReadUInt32BigEndian(initFrame.AsSpan(4)) == 6000, "初始位置应为 6000 mm（12010）");
     Check((initFrame[8] & 0x07) == 0 && (initFrame[8] & 0x08) != 0 && (initFrame[8] & 0x40) != 0, "初始无货、叉1中位=1、联机停车取消=1");
 
-    // 2. 下发取货命令：DB1 标志=1, 指令=2(取货), 任务号=1001, 目标=12020(3000 mm), byte15=1
-    var pickCmd = SingleShuttle.BuildCommandFrame(shuttleTable, flag: 1, cmd: 2, taskNo: 1001, target: 12020, palletSize: 1, onlineStop: 1);
+    // 2. 下发取货命令：DB1 标志=1, 指令=2(取货), 任务号=1001, 目标=12014(3000 mm), byte15=1
+    var pickCmd = SingleShuttle.BuildCommandFrame(shuttleTable, flag: 1, cmd: 2, taskNo: 1001, target: 12014, palletSize: 1, onlineStop: 1);
     Check(pickCmd.Length == 16 && pickCmd[0] == 1 && pickCmd[1] == 2 && BinaryPrimitives.ReadUInt16BigEndian(pickCmd.AsSpan(2)) == 1001
-          && BinaryPrimitives.ReadUInt32BigEndian(pickCmd.AsSpan(4)) == 12020 && pickCmd[8] == 1 && pickCmd[15] == 1, "DB1 取货命令字节编码正确");
+          && BinaryPrimitives.ReadUInt32BigEndian(pickCmd.AsSpan(4)) == 12014 && pickCmd[8] == 1 && pickCmd[15] == 1, "DB1 取货命令字节编码正确");
     host.ManualCommand(pickCmd);
     host.Advance(TimeSpan.Zero);
     var runFrame = host.BuildFrame();
@@ -297,17 +303,23 @@ static void CheckSingleShuttle(string root)
     host.Advance(TimeSpan.Zero);
     Check((host.BuildFrame()[8] & 0x40) != 0, "取消联机停车后 bit6=1");
 
-    // 再走 1500 ms 到 12020（3000 mm）进入叉取，此时叉1中位=0
+    // 再走 1500 ms 到 12014（3000 mm）进入叉取，此时叉1中位=0
     host.Advance(TimeSpan.FromMilliseconds(1500));
     var forkFrame = host.BuildFrame();
-    Check(forkFrame[1] == 1 && BinaryPrimitives.ReadUInt32BigEndian(forkFrame.AsSpan(4)) == 3000 && (forkFrame[8] & 0x08) == 0, "到达 12020 进入取货叉伸出，中位应为 0");
+    Check(forkFrame[1] == 1 && BinaryPrimitives.ReadUInt32BigEndian(forkFrame.AsSpan(4)) == 3000 && (forkFrame[8] & 0x08) == 0, "到达 12014 进入取货叉伸出，中位应为 0");
 
-    // 再过 500 ms 货叉动作完成：12020 货物被取走，车叉1载货=1、中位=1、状态=2、标志=1
-    host.Advance(TimeSpan.FromMilliseconds(500));
+    // 再过 250 ms 到伸叉中点：12014 货物已被取走、车叉1载货=1，但叉1仍伸出(中位=0)且状态仍为运行(1)
+    host.Advance(TimeSpan.FromMilliseconds(250));
+    var forkMid = host.BuildFrame();
+    Check(forkMid[1] == 1 && (forkMid[8] & 0x08) == 0 && (forkMid[8] & 0x01) != 0, "伸叉中点应已完成交接且叉仍伸出(state=1, middle=0, loaded=1)");
+    Check(!conv12014.HasCargo, "伸叉中点应已清空输送线 12014 的有货位");
+
+    // 再过 250 ms 货叉缩回中位并报完成：叉1载货=1、中位=1、状态=2、标志=1
+    host.Advance(TimeSpan.FromMilliseconds(250));
     var pickDone = host.BuildFrame();
     Check(pickDone[0] == 1 && pickDone[1] == 2 && BinaryPrimitives.ReadUInt16BigEndian(pickDone.AsSpan(2)) == 1001, "取货完成应报 flag=1, state=2");
     Check((pickDone[8] & 0x01) != 0 && (pickDone[8] & 0x08) != 0, "取货完成后叉1载货=1、中位=1");
-    Check(!conv12020.HasCargo, "取货完成应联动清空输送线 12020 的有货位");
+    Check(!conv12014.HasCargo, "取货完成应保持输送线 12014 无货");
 
     // 上位机应答（DB1[0]=2）→ 回空闲，保留位置与有货位
     host.ManualCommand(SingleShuttle.BuildCommandFrame(shuttleTable, flag: 2, cmd: 0, taskNo: 0, target: 0, onlineStop: 1));

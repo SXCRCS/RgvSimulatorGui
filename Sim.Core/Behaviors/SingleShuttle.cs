@@ -1,5 +1,6 @@
 using Kean.Tools.RgvSimulatorGui.Interactions;
 using Kean.Tools.RgvSimulatorGui.Protocol;
+using Kean.Tools.RgvSimulatorGui.World;
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -40,7 +41,6 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
             [12011] = 2000,
             [12014] = 3000,
             [12015] = 3000,
-            [12020] = 3000,
             [12005] = 4000,
             [12006] = 4000,
             [12010] = 6000,
@@ -51,7 +51,6 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
 
             // 3F（31001，轨道 x=7..113，step=11）
             [32015] = 1000,
-            [32020] = 1000,
             [32007] = 2000,
             [32008] = 2000,
             [32005] = 4000,
@@ -82,6 +81,7 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
         private double _moveTotalMs;
         private double _realRunMs;
         private double _forkElapsedMs;
+        private bool _forkTransferred;
         private Cargo _cargo;
 
         public SingleShuttle(int deviceId, Action<string> log = null, IDictionary<int, uint> stations = null)
@@ -112,7 +112,7 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
         public event Action<string, object> Raised;
 
         /// <summary>所属交互世界（可选）：取/放货完成时联动目标输送线的有货位</summary>
-        public SimWorld World { get; set; }
+        public SimWorld World { get; init; }
 
         /// <summary>站台编号 → 轨道坐标映射表（默认单位 mm，必须 &gt; 0）</summary>
         public IReadOnlyDictionary<int, uint> StationPositions => _stations;
@@ -210,7 +210,9 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
             Phase switch
             {
                 RunPhase.Moving => $"行驶 → {TargetStation}",
-                RunPhase.Forking => ActiveCommand == 2 ? $"取货 @{TargetStation}" : $"送货 @{TargetStation}",
+                RunPhase.Forking => ActiveCommand == 2
+                    ? (_forkTransferred ? $"取货缩叉 @{TargetStation}" : $"取货伸叉 @{TargetStation}")
+                    : (_forkTransferred ? $"送货缩叉 @{TargetStation}" : $"送货伸叉 @{TargetStation}"),
                 RunPhase.WaitingAck => "待应答",
                 _ => State == 1 ? "执行中" : "空闲"
             };
@@ -310,6 +312,7 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
             Fork1Middle = true;
             _moveElapsedMs = 0;
             _forkElapsedMs = 0;
+            _forkTransferred = false;
             _log($"[穿梭车{DeviceId}] 故障复位（原状态 {prev} → 空闲 0）");
         }
 
@@ -344,6 +347,7 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
             Fork1Middle = true;
             _moveElapsedMs = 0;
             _forkElapsedMs = 0;
+            _forkTransferred = false;
             _log($"[穿梭车{DeviceId}] 已中止任务 {prevTask}，回到空闲（当前位置 {Position}）");
         }
 
@@ -383,6 +387,7 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
             Phase = State == 2 ? RunPhase.WaitingAck : RunPhase.Idle;
             ActiveCommand = 0;
             TargetStation = 0;
+            _forkTransferred = false;
         }
 
         // ===== IDeviceBehavior =====
@@ -492,9 +497,10 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
             _moveElapsedMs = 0;
             _realRunMs = 0;
             _forkElapsedMs = 0;
+            _forkTransferred = false;
             double distance = Math.Abs((double)_targetPosition - _startPosition);
             double speed = Math.Max(1.0, SpeedMmPerSec);
-            _moveTotalMs = distance <= 0 ? 0 : WorldSpeedScale(distance * 1000.0 / speed);
+            _moveTotalMs = distance <= 0 ? 0 : SimClock.Scale(distance * 1000.0 / speed);
             Phase = RunPhase.Moving;
 
             _log($"[穿梭车{DeviceId}] 受理命令：{CommandTextOf(cmd)} 任务 {taskNo} → 站台 {target}（{_startPosition} → {_targetPosition} mm"
@@ -559,6 +565,7 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
                 // 取货(2) / 送货(3)：进入货叉动作阶段
                 Fork1Middle = false;
                 _forkElapsedMs = 0;
+                _forkTransferred = false;
                 Phase = RunPhase.Forking;
                 return;
             }
@@ -566,12 +573,22 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
             if (Phase == RunPhase.Forking)
             {
                 _forkElapsedMs += dt;
-                double forkNeed = WorldSpeedScale(Math.Max(0, ForkMs));
+                double forkNeed = SimClock.Scale((double)Math.Max(0, ForkMs));
+                if (!_forkTransferred && _forkElapsedMs >= forkNeed * 0.5)
+                {
+                    if (!ExecuteForkTransfer())
+                    {
+                        Fork1Middle = true;
+                        Phase = RunPhase.Idle;
+                        return;
+                    }
+                    _forkTransferred = true;
+                    // 交接完成时货叉仍在伸出最远端，后半段带货缩回（取货）或空叉缩回（送货）
+                }
                 if (_forkElapsedMs < forkNeed || _realRunMs < AcceptHoldMs)
                 {
                     return;
                 }
-                ExecuteForkTransfer();
                 Fork1Middle = true;
                 CompleteTask();
             }
@@ -731,67 +748,51 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
 
         // ===== 内部辅助 =====
 
-        private void ExecuteForkTransfer()
+        /// <summary>货叉到位：和站台输送线交接。交接不了报故障，返回 false</summary>
+        private bool ExecuteForkTransfer()
         {
-            if (ActiveCommand == 2)
+            if (ActiveCommand == 2 && EmptyPick)
             {
-                // 取货：如果目标输送线在本机模拟，自动把货从输送线上取走
-                Cargo picked = null;
-                if (World?.Find(TargetStation) is { } handle)
+                // 空取：叉子没带上货，站台上的货不动
+                Fork1Loaded = false;
+                _cargo = null;
+                _log($"[穿梭车{DeviceId}] 空取模拟：未置叉1载货位");
+                Raised?.Invoke("lift", TargetStation);
+            }
+            else if (ActiveCommand == 2)
+            {
+                // 取货：站台上取不了按叉取故障报，不凭空变出货；站台不在本机模拟，当作取到一托不知道是什么的货
+                var result = StationHandoff.Pick(World, TargetStation, out var picked);
+                if (result == StationHandoff.Result.Refused)
                 {
-                    handle.Mutate(b =>
-                    {
-                        if (b is ICargoHolder holder && holder.PeekCargo() != null)
-                        {
-                            picked = holder.GiveCargo(DeviceKind.Car);
-                        }
-                    });
-                    if (picked != null)
-                    {
-                        handle.Commit();
-                    }
-                    else
-                    {
-                        _log($"[穿梭车{DeviceId}] 提示：取货站台 {TargetStation} 当前无货，仍按协议完成取货");
-                    }
+                    _log($"[穿梭车{DeviceId}] 取货站台 {TargetStation} 无货或不允许取货");
+                    SetFault(StationHandoff.FaultCode);
+                    return false;
                 }
-                if (EmptyPick)
-                {
-                    Fork1Loaded = false;
-                    _cargo = null;
-                    _log($"[穿梭车{DeviceId}] 空取模拟：未置叉1载货位");
-                }
-                else
-                {
-                    Fork1Loaded = true;
-                    _cargo = picked ?? new Cargo { Placeholder = true };
-                }
+                Fork1Loaded = true;
+                _cargo = picked ?? new Cargo { Placeholder = true };
                 Raised?.Invoke("lift", TargetStation);
             }
             else if (ActiveCommand == 3)
             {
-                // 送货：如果目标输送线在本机模拟，自动把货放到输送线上
-                var cargo = _cargo ?? new Cargo { Placeholder = true };
-                if (World?.Find(TargetStation) is { } handle)
+                // 送货：车上没货、口上放不下都按故障报，货留在原处
+                if (!Fork1Loaded)
                 {
-                    bool delivered = false;
-                    handle.Mutate(b =>
-                    {
-                        if (b is ICargoHolder holder)
-                        {
-                            holder.TakeCargo(cargo, DeviceKind.Car, false);
-                            delivered = true;
-                        }
-                    });
-                    if (delivered)
-                    {
-                        handle.Commit();
-                    }
+                    _log($"[穿梭车{DeviceId}] 送货到站台 {TargetStation}，但车上没货");
+                    SetFault(StationHandoff.FaultCode);
+                    return false;
+                }
+                if (StationHandoff.Drop(World, TargetStation, PeekCargo()) == StationHandoff.Result.Refused)
+                {
+                    _log($"[穿梭车{DeviceId}] 送货站台 {TargetStation} 有货或不允许放货，货留在车上");
+                    SetFault(StationHandoff.FaultCode);
+                    return false;
                 }
                 Fork1Loaded = false;
                 _cargo = null;
                 Raised?.Invoke("lower", TargetStation);
             }
+            return true;
         }
 
         private void CompleteTask()
@@ -826,10 +827,5 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
             }
             return 0;
         }
-
-        private static double WorldSpeedScale(double ms) =>
-            Kean.Tools.RgvSimulatorGui.World.SimClock.Speed > 0 && Kean.Tools.RgvSimulatorGui.World.SimClock.Speed != 1
-                ? ms / Kean.Tools.RgvSimulatorGui.World.SimClock.Speed
-                : ms;
     }
 }

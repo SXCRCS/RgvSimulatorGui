@@ -87,6 +87,13 @@ namespace Kean.Tools.RgvSimulatorGui.World
         /// <summary>界面配色：ok 已连 / wait 连接中 / fault 失联或离线</summary>
         public string LinkKind => Client.IsConnected ? (RcsLost ? "fault" : "ok") : Client.Offline ? "fault" : "wait";
 
+        public override bool EchoesCommand => true;
+
+        /// <summary>反馈取最近一帧实际发出的心跳（报文号、设备号这些宿主填的也看得到）；还没发过就按行为类现填</summary>
+        public override (Fields Feedback, Fields Command) ReadFields() => Read(b => (
+            LastFeedbackFrame is { } sent ? Table.Feedback.Decode(sent) : FeedbackOf(b),
+            LastCommandFrame is { } frame ? Table.Command.Decode(frame) : null));
+
         /// <summary>开始连 RCS 并挂上时钟</summary>
         public void Start()
         {

@@ -90,7 +90,7 @@ namespace Kean.Tools.RgvSimulatorGui.Protocol
         public ProtocolTable SingleShuttle => Find(SingleShuttleName);
 
         /// <summary>能给某行为类用的全部字段表（界面下拉选字段表用）</summary>
-        public IEnumerable<ProtocolTable> TablesFor(string behavior) => _tables.Values.Where(t => Check(behavior, t) == null).OrderBy(t => t.Name);
+        public IEnumerable<ProtocolTable> TablesFor(string behavior) => _tables.Values.Where(t => Check(behavior, t) == null).OrderBy(t => t.Name, NaturalComparer.Instance);
 
         /// <summary>加载的全部字段表</summary>
         public IReadOnlyCollection<ProtocolTable> Tables => _tables.Values;

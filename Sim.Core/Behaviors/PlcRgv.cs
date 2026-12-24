@@ -29,9 +29,9 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
         public ProtocolTable Table { get; init; }
         public string Project { get; init; }
         public int RunMs { get; init; } = 800;
-        public Action<string> Log { get; set; }
+        public Action<string> Log { get; init; }
         /// <summary>同进程仿真世界；取/送货时找输送线</summary>
-        public SimWorld World { get; set; }
+        public SimWorld World { get; init; }
 
         public byte State { get; private set; }           // 0/1/2/>=30
         public ushort Instruction { get; private set; }
@@ -39,7 +39,9 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
         public bool HasCargo => _cargo != null && !_cargo.Placeholder;
 
         public DeviceKind Kind => DeviceKind.Car;
-        public event Action<string, object> Raised;
+        
+        /// <summary>这种车不发事件：取放货自己和站台交接，不走交互规则</summary>
+        public event Action<string, object> Raised { add { } remove { } }
 
         public void OnWrite(Fields command)
         {
@@ -108,7 +110,7 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
                 if (err != null)
                 {
                     Log?.Invoke($"RGV{DeviceId} 交接失败：{err}");
-                    State = 33;
+                    State = StationHandoff.FaultCode;
                     _runLeftMs = 0;
                     return;
                 }
@@ -120,63 +122,37 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
             Log?.Invoke($"RGV{DeviceId} 指令 {Instruction} 完成（类型 {_pendingType} 目标 {_pendingDestination}）");
         }
 
+        /// <summary>和目标站台交接；返回交接不了的原因，null = 成功（运动指令不碰货）</summary>
         private string TryHandoff()
         {
-            if (_pendingType == 7)
+            switch (_pendingType)
             {
-                // 运动：不碰货
-                return null;
+                case 2:
+                    var pick = StationHandoff.Pick(World, _pendingDestination, out var picked);
+                    if (pick == StationHandoff.Result.Done)
+                    {
+                        _cargo = picked;
+                    }
+                    return Problem(pick, "当前不能取货");
+                case 3 when !HasCargo:
+                    return "车上没货";
+                case 3:
+                    var drop = StationHandoff.Drop(World, _pendingDestination, _cargo);
+                    if (drop == StationHandoff.Result.Done)
+                    {
+                        _cargo = null;
+                    }
+                    return Problem(drop, "当前不能接货");
+                default:
+                    return null;
             }
-            if (_pendingDestination <= 0) return "目标设备号无效";
-            var handle = World?.Find(_pendingDestination);
-            if (handle == null) return $"目标 {_pendingDestination} 不在本仿真世界";
-            if (handle.Kind != DeviceKind.Conveyor) return $"目标 {_pendingDestination} 不是输送线（{handle.Kind}）";
 
-            if (_pendingType == 2)
+            string Problem(StationHandoff.Result result, string refused) => result switch
             {
-                // 取货：从输送线拿货
-                string fail = null;
-                handle.Mutate(b =>
-                {
-                    if (b is not ICargoHolder belt)
-                    {
-                        fail = "目标无货接口";
-                        return;
-                    }
-                    if (!belt.CanGive(DeviceKind.Car))
-                    {
-                        fail = $"输送线 {_pendingDestination} 当前不能取货";
-                        return;
-                    }
-                    _cargo = belt.GiveCargo(DeviceKind.Car);
-                });
-                handle.Commit();
-                return fail;
-            }
-            if (_pendingType == 3)
-            {
-                string fail = null;
-                var cargo = _cargo;
-                handle.Mutate(b =>
-                {
-                    if (b is not ICargoHolder belt)
-                    {
-                        fail = "目标无货接口";
-                        return;
-                    }
-                    if (!belt.CanTake(DeviceKind.Car))
-                    {
-                        fail = $"输送线 {_pendingDestination} 当前不能接货";
-                        return;
-                    }
-                    belt.TakeCargo(cargo ?? new Cargo { Destination = _pendingDestination, Instruction = Instruction, Action = 1 },
-                        DeviceKind.Car, afterTransfer: false);
-                });
-                handle.Commit();
-                if (fail == null) _cargo = null;
-                return fail;
-            }
-            return $"未知类型 {_pendingType}";
+                StationHandoff.Result.Done => null,
+                StationHandoff.Result.NotSimulated => $"目标 {_pendingDestination} 不在本仿真世界",
+                _ => $"目标 {_pendingDestination} {refused}"
+            };
         }
 
         public void Fill(Fields feedback)

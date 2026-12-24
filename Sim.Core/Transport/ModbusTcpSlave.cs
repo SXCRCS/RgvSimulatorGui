@@ -43,6 +43,9 @@ namespace Kean.Tools.RgvSimulatorGui.Transport
         /// <summary>监听端口（传 0 时启动后为实际端口）</summary>
         public int Port { get; private set; }
 
+        /// <summary>监听地址</summary>
+        public IPAddress Address => _address;
+
         /// <summary>站号，不匹配的请求不应答</summary>
         public byte UnitId { get; }
 

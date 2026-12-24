@@ -14,7 +14,7 @@ namespace Kean.Tools.RgvSimulatorGui.World
     /// WCS 写某台设备的写节点：写标签和读标签在同一个 DB 且地址落在读的范围里，就按 PLC 内存照写进这块数据（扫描器读写同一个标签、安全门写 DB1.1001 落在读的 DB1.1000,b,11 里），否则只记追踪。
     /// 数据变了就推读节点；手改走 <see cref="Update"/>。
     /// </summary>
-    internal sealed class PassiveHost : IDeviceHandle, IDisposable
+    internal sealed class PassiveHost : IDeviceHandle, IOpcHost, IFieldAccess
     {
         private readonly DeviceTracer _tracer;
         private readonly (string Db, int Offset) _readArea;
@@ -32,7 +32,7 @@ namespace Kean.Tools.RgvSimulatorGui.World
             Members = members;
             NodeTemplate = nodeTemplate ?? OpcNodeName.Legacy;
             _log = log ?? (_ => { });
-            int length = OpcDeviceHost<Passive>.BytesOf(readTag);
+            int length = OpcNodeName.BytesOf(readTag);
             Behavior = new Passive(OpcNodeName.Of(NodeTemplate, server, readTag), members.Select(m => m.Id).ToList(), length);
             Table = Passive.TableOf(length);
             _readArea = Area(readTag);
@@ -60,7 +60,7 @@ namespace Kean.Tools.RgvSimulatorGui.World
                 {
                     WriteNodeId = OpcNodeName.Of(NodeTemplate, server, member.WriteTag),
                     WriteDescription = $"被动设备 {member.Id} WCS→PLC",
-                    WriteLength = OpcDeviceHost<Passive>.BytesOf(member.WriteTag),
+                    WriteLength = OpcNodeName.BytesOf(member.WriteTag),
                     Written = bytes => OnWritten(target.Id, target.WriteTag, bytes)
                 });
             }
@@ -79,8 +79,12 @@ namespace Kean.Tools.RgvSimulatorGui.World
         /// <summary>登记到 OPC 服务器上的节点（启动服务器前交给它）</summary>
         public IReadOnlyList<OpcFrameEndpoint> Endpoints { get; }
 
+        IEnumerable<string> IOpcHost.Servers => new[] { Server };
+
+        string IOpcHost.Summary => $"被动设备 {string.Join("/", Behavior.Devices)}：{Name}";
+
         /// <summary>交互层；null = 不参与</summary>
-        public SimWorld World { get; set; }
+        public SimWorld World { get; init; }
 
         public object Gate { get; } = new();
 
@@ -121,22 +125,28 @@ namespace Kean.Tools.RgvSimulatorGui.World
             }
         }
 
-        public void Commit()
+        string IFieldAccess.Behavior => nameof(Passive);
+
+        IReadOnlyCollection<string> IFieldAccess.EditableFields => Behavior.EditableFields;
+
+        bool IFieldAccess.EchoesCommand => false;
+
+        (Fields Feedback, Fields Command) IFieldAccess.ReadFields() => Read(b => (b.FeedbackFields(), (Fields)null));
+
+        string IFieldAccess.SetField(string field, long value)
         {
-            lock (Gate)
-            {
-                Flush();
-            }
+            string error = null;
+            Update(b => b.TrySetField(field, value, out error));
+            return error;
         }
+
+        public void Commit() => Flush();
 
         /// <summary>服务器起来后挂上（传它的节点管理器），推一次当前数据</summary>
         public void Attach(IOpcFramePort port)
         {
-            lock (Gate)
-            {
-                _port = port;
-                Flush();
-            }
+            _port = port;
+            Flush();
         }
 
         /// <summary>界面手改：在锁里改，马上推</summary>
@@ -145,8 +155,8 @@ namespace Kean.Tools.RgvSimulatorGui.World
             lock (Gate)
             {
                 change(Behavior);
-                Flush();
             }
+            Flush();
         }
 
         private void OnWritten(int device, string writeTag, byte[] bytes)
@@ -166,17 +176,26 @@ namespace Kean.Tools.RgvSimulatorGui.World
                 {
                     Behavior.Write(area.Offset - _readArea.Offset, bytes, device);
                 }
-                Flush();
             }
+            Flush();
         }
 
+        /// <summary>
+        /// 推当前数据。不能拿着 Gate 推：WCS 写入的回调是先拿节点管理器的锁再拿 Gate，反过来会互相等。
+        /// 推的过程中数据又变了就再推一次，保证最后推出去的是最新的
+        /// </summary>
         private void Flush()
         {
-            var frame = (byte[])Behavior.Data.Clone();
-            if (_port?.PushRead(Name, frame) == true)
+            byte[] frame;
+            do
             {
-                _tracer?.Feedback(frame);
+                frame = Read(b => (byte[])b.Data.Clone());
+                if (_port?.PushRead(Name, frame) == true)
+                {
+                    _tracer?.Feedback(frame);
+                }
             }
+            while (!Read(b => b.Data.AsSpan().SequenceEqual(frame)));
         }
 
         private void OnRaised(string name, object arg)

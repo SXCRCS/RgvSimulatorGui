@@ -5,6 +5,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 
 namespace Kean.Tools.RgvSimulatorGui.Interactions
 {
@@ -17,6 +18,7 @@ namespace Kean.Tools.RgvSimulatorGui.Interactions
     /// 发事件的设备宿主在 Tick 之后、刷反馈之前调 Pump，所以一次事件引起的变化和设备自己的变化落在同一帧里。</para>
     /// <para>一个步骤改完设备只 Mutate（不刷帧），Pump 结束时统一 Commit，同一台设备一次推进的变化合成一帧。</para>
     /// <para>执行规则：同一设备上同名规则只跑一个实例（重复触发忽略并记日志）；wait / call / transfer 超时告警并终止实例（timeoutS 写 0 = 一直等），已完成的步骤不回滚；
+    /// wait 带 while 的，while 不再成立就终止；交接等待中、进行中源上的货没了也终止；
     /// 交接任一方故障时暂停，恢复后继续，超时照算。每个实例的触发、每一步、告警都写报文追踪（ev=rule）。</para>
     /// </summary>
     internal sealed class RuleEngine
@@ -26,6 +28,7 @@ namespace Kean.Tools.RgvSimulatorGui.Interactions
         private readonly object _lock = new();
         private readonly ConcurrentQueue<(int Device, string Name, object Arg)> _events = new();
         private readonly ConcurrentQueue<int> _gone = new();
+        private readonly ConcurrentQueue<TaskCompletionSource<string>> _clears = new();
         private readonly List<Instance> _running = new();
         private readonly Dictionary<int, Instance> _reserved = new();      // 被预约的设备 → 预约它的实例
         private readonly Dictionary<int, int> _carries = new();            // 乘客 → 载体
@@ -97,33 +100,30 @@ namespace Kean.Tools.RgvSimulatorGui.Interactions
         /// 测试用：清掉空闲时仍残留的规则实例/事件/预约。
         /// 只在 WMS 任务已经结束、设备队列清空后调用；用于清除上一单可能留下的 atEnd 等实例，
         /// 避免下一单车放货时旧的交接实例直接抢跑。清完后调用方仍应 reset 相关输送线。
+        /// <para>这里只排队，由时钟线程在下一次 Pump 里清：终止实例要改设备状态，别的线程拿着引擎锁去拿设备锁会和时钟线程互相等。</para>
         /// </summary>
-        public string ClearPending()
+        public Task<string> ClearPendingAsync()
         {
-            lock (_lock)
+            var done = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _clears.Enqueue(done);
+            return done.Task;
+        }
+
+        private string ClearPending()
+        {
+            var before = _running.ToList();
+            var events = _events.Count;
+            var reservations = _reserved.Count;
+            var detail = string.Join(" | ", before.Select(i =>
+                $"{i.Id}:{i.Rule.Name}@{i.Self.Id}:{i.CurrentStep?.Text}:{i.Waiting}"));
+            _events.Clear();
+            foreach (var instance in before)
             {
-                var before = _running.ToList();
-                var events = _events.Count;
-                var reservations = _reserved.Count;
-                foreach (var instance in before)
-                {
-                    instance.ClearTransfer();
-                }
-                _running.Clear();
-                _reserved.Clear();
-                while (_events.TryDequeue(out _)) { }
-                while (_gone.TryDequeue(out _)) { }
-                foreach (var handle in _touched.ToList())
-                {
-                    handle.Commit();
-                }
-                _touched.Clear();
-                var detail = string.Join(" | ", before.Select(i =>
-                    $"{i.Id}:{i.Rule.Name}@{i.Self.Id}:{i.CurrentStep?.Text}:{i.Waiting}"));
-                var message = $"ClearPending events={events} instances={before.Count} reservations={reservations} [{detail}]";
-                _log(message);
-                return message;
+                Finish(instance, "清空");
             }
+            var message = $"ClearPending events={events} instances={before.Count} reservations={reservations} [{detail}]";
+            _log(message);
+            return message;
         }
 
         /// <summary>设备发事件（任意线程）：排队，下一次 Pump 分派</summary>
@@ -166,6 +166,10 @@ namespace Kean.Tools.RgvSimulatorGui.Interactions
                     while (_gone.TryDequeue(out int gone))
                     {
                         Forget(gone);
+                    }
+                    while (_clears.TryDequeue(out var clear))
+                    {
+                        clear.SetResult(ClearPending());
                     }
                     for (int round = 0; round < 50; round++)
                     {
@@ -354,6 +358,11 @@ namespace Kean.Tools.RgvSimulatorGui.Interactions
                     return Outcome.Next;
 
                 case StepType.Wait:
+                    if (step.While != null && !Expr.Truthy(step.While.Eval(instance)))
+                    {
+                        Trace(instance, "wait", $"不再等：{step.While.Text} 不成立");
+                        return Outcome.Stop;
+                    }
                     if (Expr.Truthy(step.Condition.Eval(instance)))
                     {
                         Trace(instance, "wait", $"成立：{step.Condition.Text}");
@@ -429,7 +438,7 @@ namespace Kean.Tools.RgvSimulatorGui.Interactions
 
         /// <summary>
         /// 内置交接：等源有货、目标空闲且未被别的交接预约 → 预约目标 → 双方进入交接 → 经过时长 → 货物从源移到目标 → 解除预约。
-        /// 条件不满足：没写 wait 走 else，写了 wait 就等。
+        /// 条件不满足：没写 wait 走 else，写了 wait 就等目标；等的时候、交接途中源上的货没了（被人清掉）就终止。
         /// </summary>
         private Outcome ExecuteTransfer(Instance instance, Step step)
         {
@@ -456,8 +465,8 @@ namespace Kean.Tools.RgvSimulatorGui.Interactions
                     null;
                 if (why != null)
                 {
-                    // 一直等的交接：源上的货没了（被人清掉）就不等了，免得后来放上的货被这次旧的等待提前交走
-                    if (step.Wait && step.TimeoutS == 0 && srcHandle.Read(b => ((ICargoHolder)b).PeekCargo()) == null)
+                    // 源上的货没了就不等了，免得后来放上的货被这次旧的等待提前交走
+                    if (step.Wait && !HasCargo(srcHandle))
                     {
                         Trace(instance, "transfer", $"{src} 的货没了，不再等");
                         return Outcome.Stop;
@@ -475,7 +484,7 @@ namespace Kean.Tools.RgvSimulatorGui.Interactions
                 Reserve(instance, dstHandle, true);
                 var cargo = srcHandle.Read(b => ((ICargoHolder)b).PeekCargo());
                 instance.TransferCargo = cargo;
-                // yzc 交接时长：规则写了 durationMs 用它；否则有车参与为 0，其余取设备自己的（输送线 = 运行一节的时间，老代码就是这样）
+                // yzc 交接时长：规则写了 durationMs 用它；否则有车参与为 0，其余取设备自己的（输送线 = 走一格的时间）
                 int duration = step.DurationMs ?? (src.Kind == DeviceKind.Car || dst.Kind == DeviceKind.Car ? 0
                     : new[] { srcHandle.Read(b => ((ICargoHolder)b).TransferMs), dstHandle.Read(b => ((ICargoHolder)b).TransferMs) }.FirstOrDefault(ms => ms > 0));
                 instance.TransferDuration = duration;
@@ -491,6 +500,13 @@ namespace Kean.Tools.RgvSimulatorGui.Interactions
                 Trace(instance, "transfer", $"{src} → {dst} 开始交接（{duration} ms）{Describe(cargo)}");
                 instance.Waiting = $"交接中 {src} → {dst}";
                 return Outcome.Block;
+            }
+
+            // 交接途中源上的货被清掉：中止，不能给目标凭空送去一托
+            if (!HasCargo(instance.TransferSource))
+            {
+                Alarm(instance, $"交接途中 {instance.TransferSource.Device} 的货没了，交接中止");
+                return Outcome.Stop;
             }
 
             // yzc 交接中任一方故障：双方停住，恢复后从断点继续（超时照算）
@@ -523,6 +539,8 @@ namespace Kean.Tools.RgvSimulatorGui.Interactions
             instance.ClearTransfer();
             return Outcome.Next;
         }
+
+        private static bool HasCargo(IDeviceHandle handle) => handle.Read(b => ((ICargoHolder)b).PeekCargo()) != null;
 
         private bool IsFault(IDeviceHandle handle) => Expr.Truthy(handle.Read(b => b.Get("fault")));
 

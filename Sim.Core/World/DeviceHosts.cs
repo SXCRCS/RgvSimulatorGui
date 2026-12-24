@@ -12,7 +12,7 @@ namespace Kean.Tools.RgvSimulatorGui.World
     /// <summary>
     /// 设备宿主的公共部分：一把锁串起"收到写入、时钟推进、界面手改"三个入口，行为类只在锁里被调用；行为类的事件记进报文追踪。
     /// </summary>
-    internal abstract class DeviceHost<TBehavior> : IDisposable, IDeviceHandle where TBehavior : IDeviceBehavior
+    internal abstract class DeviceHost<TBehavior> : IDisposable, IDeviceHandle, IFieldAccess where TBehavior : IDeviceBehavior
     {
         private readonly SimClock _clock;
         private readonly Action<TimeSpan> _tick;
@@ -48,7 +48,7 @@ namespace Kean.Tools.RgvSimulatorGui.World
         protected Action<string> Log { get; }
 
         /// <summary>交互层（规则引擎）；null = 不参与交互</summary>
-        public SimWorld World { get; set; }
+        public SimWorld World { get; init; }
 
         public DeviceKind Kind => Behavior.Kind;
 
@@ -99,6 +99,30 @@ namespace Kean.Tools.RgvSimulatorGui.World
             {
                 return read(Behavior);
             }
+        }
+
+        // ===== IFieldAccess =====
+
+        string IFieldAccess.Behavior => Behavior is Handshake handshake ? handshake.Spec.Name : typeof(TBehavior).Name;
+
+        IReadOnlyCollection<string> IFieldAccess.EditableFields => (Behavior as IFieldEditable)?.EditableFields ?? Array.Empty<string>();
+
+        public virtual bool EchoesCommand => false;
+
+        public virtual (Fields Feedback, Fields Command) ReadFields() => Read(b => (FeedbackOf(b), (Fields)null));
+
+        string IFieldAccess.SetField(string field, long value)
+        {
+            string error = $"{field} 不能手改";
+            Update(b => (b as IFieldEditable)?.TrySetField(field, value, out error));
+            return error;
+        }
+
+        protected static Fields FeedbackOf(TBehavior behavior)
+        {
+            var fields = new Fields();
+            behavior.Fill(fields);
+            return fields;
         }
 
         /// <summary>推进一次（时钟调；测试里不挂时钟，直接调它）</summary>
@@ -294,7 +318,24 @@ namespace Kean.Tools.RgvSimulatorGui.World
         {
             base.Dispose();
             Slave.Written -= OnWritten;
+            Slave.Dispose();
         }
+    }
+
+    /// <summary>能挂到一台 OPC 服务器上的宿主：启动前交出节点，启动后挂上去开始推进</summary>
+    internal interface IOpcHost : IDisposable
+    {
+        /// <summary>要在服务器上建的节点</summary>
+        IReadOnlyList<OpcFrameEndpoint> Endpoints { get; }
+
+        /// <summary>用到的 RCS 连接名（appsettings 的 Connections:OpcUa:{名字}）</summary>
+        IEnumerable<string> Servers { get; }
+
+        /// <summary>启动日志里的一行说明</summary>
+        string Summary { get; }
+
+        /// <summary>服务器起来后调一次：推一次当前反馈，开始推进</summary>
+        void Attach(IOpcFramePort port);
     }
 
     /// <summary>
@@ -305,7 +346,7 @@ namespace Kean.Tools.RgvSimulatorGui.World
     /// OPC 的写回调可能是在节点管理器的锁里调的：这里不能同步去拿行为类的锁再推读节点（时钟线程是先拿行为类的锁再推节点，会互相等）。
     /// 所以写入先排队，由时钟线程在下一次推进里（锁内）交给行为类——和老模拟器"转回界面线程再处理"一样是异步的。
     /// </remarks>
-    internal sealed class OpcDeviceHost<TBehavior> : DeviceHost<TBehavior> where TBehavior : IDeviceBehavior
+    internal sealed class OpcDeviceHost<TBehavior> : DeviceHost<TBehavior>, IOpcHost where TBehavior : IDeviceBehavior
     {
         private readonly DeviceTracer _tracer;
         private readonly ConcurrentQueue<byte[]> _pending = new();
@@ -320,7 +361,7 @@ namespace Kean.Tools.RgvSimulatorGui.World
             WriteTag = writeTag;
             NodeTemplate = nodeTemplate ?? OpcNodeName.Legacy;
             // 反馈帧长度跟读标签里的字节数走（DB553.0,b,84 → 84），不足字段表的长度按字段表
-            FrameLength = Math.Max(table.Feedback.FrameBytes, BytesOf(readTag));
+            FrameLength = Math.Max(table.Feedback.FrameBytes, OpcNodeName.BytesOf(readTag));
             _tracer = DeviceTracer.Create(device, table, project);
             Endpoint = new OpcFrameEndpoint
             {
@@ -328,7 +369,7 @@ namespace Kean.Tools.RgvSimulatorGui.World
                 WriteNodeId = WriteNodeId,
                 ReadDescription = $"设备{device} PLC→WCS",
                 WriteDescription = $"设备{device} WCS→PLC",
-                WriteLength = BytesOf(writeTag),
+                WriteLength = OpcNodeName.BytesOf(writeTag),
                 Written = OnWritten
             };
             lock (Gate)
@@ -351,8 +392,19 @@ namespace Kean.Tools.RgvSimulatorGui.World
         /// <summary>登记到 OPC 服务器上的节点（启动服务器前交给它）</summary>
         public OpcFrameEndpoint Endpoint { get; }
 
+        IReadOnlyList<OpcFrameEndpoint> IOpcHost.Endpoints => new[] { Endpoint };
+
+        IEnumerable<string> IOpcHost.Servers => new[] { Server };
+
+        string IOpcHost.Summary => $"{typeof(TBehavior).Name} {Device}：读 {ReadNodeId}，写 {WriteNodeId ?? "—"}";
+
         /// <summary>最近一次收到的命令帧</summary>
         public byte[] LastCommandFrame { get; private set; }
+
+        public override bool EchoesCommand => true;
+
+        public override (Fields Feedback, Fields Command) ReadFields() =>
+            Read(b => (FeedbackOf(b), LastCommandFrame is { } frame ? Table.Command.Decode(frame) : null));
 
         /// <summary>服务器起来后挂上（传它的节点管理器）：推一次当前反馈，开始推进</summary>
         public void Attach(IOpcFramePort server)
@@ -410,13 +462,6 @@ namespace Kean.Tools.RgvSimulatorGui.World
             }
         }
 
-        /// <summary>标签里要的字节数（DB553.0,b,84 → 84），解析不出来按 10</summary>
-        public static int BytesOf(string tag)
-        {
-            var parts = (tag ?? "").Split(',');
-            return parts.Length > 0 && int.TryParse(parts[^1].Trim(), out var n) && n > 0 ? n : 10;
-        }
-
         public override void Dispose()
         {
             base.Dispose();
@@ -429,7 +474,7 @@ namespace Kean.Tools.RgvSimulatorGui.World
     /// 另有一个读节点 DB1.{基址+8},b,2，WCS 取车前回读入车完成 / 出车完成这两个字节。
     /// 每个字节写按到达顺序排进队列，由时钟线程交给行为类（避免在节点管理器锁里碰行为类锁）。
     /// </summary>
-    internal sealed class OpcByteHost<TBehavior> : DeviceHost<TBehavior> where TBehavior : IDeviceBehavior, IByteWriteBehavior
+    internal sealed class OpcByteHost<TBehavior> : DeviceHost<TBehavior>, IOpcHost where TBehavior : IDeviceBehavior, IByteWriteBehavior
     {
         private readonly DeviceTracer _tracer;
         private const int DoneOffset = 8;   // 入车完成在字节 8，出车完成在字节 9
@@ -447,7 +492,7 @@ namespace Kean.Tools.RgvSimulatorGui.World
             ReadTag = readTag;
             WriteTag = writeTag;
             NodeTemplate = nodeTemplate ?? OpcNodeName.Legacy;
-            FrameLength = Math.Max(table.Feedback.FrameBytes, BytesOf(readTag));
+            FrameLength = Math.Max(table.Feedback.FrameBytes, OpcNodeName.BytesOf(readTag));
             _tracer = DeviceTracer.Create(device, table, project);
             ReadEndpoint = new OpcFrameEndpoint
             {
@@ -472,7 +517,7 @@ namespace Kean.Tools.RgvSimulatorGui.World
                 ReadDescription = $"设备{device} 完成字节回读",
                 InitialRead = new byte[2]
             });
-            int length = Math.Max(BytesOf(WriteTag), table.Command.FrameBytes);
+            int length = Math.Max(OpcNodeName.BytesOf(WriteTag), table.Command.FrameBytes);
             for (int offset = 0; offset < length; offset++)
             {
                 int captured = offset;
@@ -506,6 +551,10 @@ namespace Kean.Tools.RgvSimulatorGui.World
         public IReadOnlyList<OpcFrameEndpoint> Endpoints => _endpoints;
 
         public IReadOnlyList<OpcFrameEndpoint> WriteEndpoints => _writeEndpoints;
+
+        IEnumerable<string> IOpcHost.Servers => new[] { Server };
+
+        string IOpcHost.Summary => $"{typeof(TBehavior).Name} {Device}：读 {ReadNodeId}，{WriteEndpoints.Count} 个单字节写节点";
 
         /// <summary>服务器起来后挂上（传它的节点管理器）：推一次当前反馈，开始推进</summary>
         public void Attach(IOpcFramePort server)
@@ -543,12 +592,6 @@ namespace Kean.Tools.RgvSimulatorGui.World
             var frame = new byte[FrameLength];
             Table.Feedback.EncodeInto(frame, fields);
             return frame;
-        }
-
-        private static int BytesOf(string tag)
-        {
-            var parts = (tag ?? "").Split(',');
-            return parts.Length > 0 && int.TryParse(parts[^1].Trim(), out int n) && n > 0 ? n : 10;
         }
 
         private static bool TryParseWriteTag(string tag, out string db, out int start)

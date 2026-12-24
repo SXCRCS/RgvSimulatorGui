@@ -1,0 +1,52 @@
+<pages:AppPage x:Class="Kean.Tools.RgvSimulatorGui.Pages.RulePage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+             xmlns:local="clr-namespace:Kean.Tools.RgvSimulatorGui"
+             xmlns:pages="clr-namespace:Kean.Tools.RgvSimulatorGui.Pages">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <StackPanel Grid.Row="0" Margin="2,2,0,8">
+            <TextBlock Text="联动规则" Style="{StaticResource PageTitle}"/>
+            <TextBlock Style="{StaticResource PageSubtitle}"
+                       Text="设备之间的交接都由规则完成（config/rules）· 只读：显示规则引擎正在跑的实例、当前步骤、在等什么"/>
+        </StackPanel>
+        <Border Grid.Row="1" Style="{StaticResource Card}" Padding="4,10,4,4" Margin="0,0,0,10">
+            <DockPanel>
+                <TextBlock x:Name="RuleSummaryText" DockPanel.Dock="Top" Text="" Style="{StaticResource Caption}" Margin="12,0,12,8"/>
+                <Grid>
+                    <DataGrid x:Name="RuleGrid" Style="{StaticResource DeviceGrid}" IsReadOnly="True">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="实例" Width="Auto" Binding="{Binding Id}" ElementStyle="{StaticResource CellReadNum}"/>
+                            <DataGridTextColumn Header="规则" Width="Auto" Binding="{Binding Rule}" ElementStyle="{StaticResource CellBold}"/>
+                            <DataGridTextColumn Header="设备" Width="Auto" Binding="{Binding Device}" ElementStyle="{StaticResource CellReadNum}"/>
+                            <DataGridTextColumn Header="当前步骤" Width="*" MinWidth="200" Binding="{Binding Step}" ElementStyle="{StaticResource CellMono}"/>
+                            <DataGridTextColumn Header="在等什么" Width="*" MinWidth="200" Binding="{Binding Waiting}" ElementStyle="{StaticResource CellRead}"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                    <StackPanel x:Name="RuleEmptyHint" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,36,0,0" IsHitTestVisible="False">
+                        <ui:SymbolIcon Symbol="BranchFork24" FontSize="40" HorizontalAlignment="Center" Foreground="{DynamicResource TextFillColorDisabledBrush}"/>
+                        <TextBlock Text="没有正在运行的规则实例" Margin="0,10,0,0" Foreground="{DynamicResource TextFillColorTertiaryBrush}"/>
+                    </StackPanel>
+                </Grid>
+            </DockPanel>
+        </Border>
+        <Border Grid.Row="2" Style="{StaticResource Card}">
+            <StackPanel>
+                <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                    <ui:SymbolIcon Symbol="Alert24" FontSize="16" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+                    <TextBlock Text="最近告警" Margin="6,0,0,0" FontWeight="SemiBold"/>
+                    <TextBlock Text="超时、设备故障暂停等" Margin="10,0,0,0" Style="{StaticResource Hint}"/>
+                </StackPanel>
+                <TextBox x:Name="RuleAlarmBox" Style="{x:Null}" IsReadOnly="True" AcceptsReturn="True" TextWrapping="NoWrap" MaxHeight="110"
+                         Background="Transparent" BorderThickness="0" Foreground="{DynamicResource SystemFillColorCriticalBrush}"
+                         FontFamily="Cascadia Mono, Consolas" FontSize="12" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"/>
+                <TextBlock x:Name="RuleNoAlarmText" Text="近期没有告警" Style="{StaticResource Hint}"/>
+            </StackPanel>
+        </Border>
+    </Grid>
+</pages:AppPage>

@@ -6,18 +6,21 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
 {
     /// <summary>
     /// PLC 输送线一节（字段表 plc-conveyor-10b，10 字节报文，OPC UA），由原 ConveyorDevice + ConveyorFlow 里"一节自己的逻辑"迁来：
-    /// <para>1. 只在空闲时接 WCS 指令（运行中、完成未应答、故障、被预约、在交接、停着等时拒收）；收到指令开始运行，运行一节耗时 <see cref="RunMs"/>。</para>
-    /// <para>2. 运行到端头：是终点就报完成（保持到 WCS 应答后清 DB 区）；没货就停着等货；没有下一节、也不在提升机口、目标又不在本机，货离开模拟范围。
-    /// 其余情况停在端头（上报空闲 + 有货 + 保留指令号）并发 <c>atEnd</c>，交给交互规则（交下一节、经提升机换层）。</para>
+    /// <para>1. 只在空闲时接 WCS 指令（运行中、完成未应答、故障、被预约、在交接、停着等时拒收）；收到指令开始运行，货按 <see cref="RunMs"/> 每格匀速往前走。</para>
+    /// <para>2. 货走到末格：是终点就报完成（保持到 WCS 应答后清 DB 区）；没货就停着等货；没有下一节、也不在提升机口、目标又不在本机，货离开模拟范围。
+    /// 其余情况停在末格（上报空闲 + 有货 + 保留指令号）并发 <c>atEnd</c>，交给交互规则（交下一节、经提升机换层）。</para>
     /// <para>3. "运行（1）"只表示真的在转，停着等一律报空闲。</para>
+    /// <para>4. 货的位置是连续的（<see cref="Position"/>，单位格）：交接时上下两节一起转，货从上一节末格中心匀速走到下一节首格中心，
+    /// 下一节占着就停在自己的末格等。</para>
     /// </summary>
     /// <remarks>交给下一节、和提升机交接的流程原来写在 ConveyorFlow / HoistTransferLink 里，现在是 rules/standard.json 的规则。</remarks>
     internal sealed class PlcConveyor : IDeviceBehavior, ICargoHolder, IFieldEditable
     {
-        private double _runLeftMs;
         private double _stayMs;                  // 路径终点：货停着多久了
+        private bool _hasCargo;
         private bool _waitingForCargo;
-        private byte _endAction;                 // 停在端头前的运行方向，交出去时跟着货走
+        private byte _direction = 1;             // 本次指令的运行方向：停着等时 Action 报 0，恢复运行、交出去时用它
+        private double _transferEnd;             // 交接中货走到哪里为止
 
         public PlcConveyor()
         {
@@ -48,33 +51,63 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
         public string WriteTag = "DB1.0,b,10";
         public int Next;                         // 下一节设备号；0 = 没有
 
-        /// <summary>运行一节的耗时（毫秒，随速度倍率缩放）</summary>
+        /// <summary>货走一格的耗时（毫秒，随速度倍率缩放）</summary>
         public int RunMs = 1500;
 
         /// <summary>路径终点：WCS 应答后货再停多久自动清掉（毫秒，随速度倍率缩放），当作现场取走；0 = 不清（project.json 的 params.PlcConveyor.takeAwayMs 按设备号配）</summary>
         public int TakeAwayMs;
+        /// <summary>这一节有几格（地图上占的货位数，至少 1）</summary>
+        public int Cells = 1;
 
         // ===== 反馈字段 =====
 
         public byte State;                       // 0 空闲 1 运行 2 完成 ≥30 故障
         public ushort Instruction;
         public byte Action;                      // 1 正转 2 反转 0 停
-        public bool HasCargo;
+
+        /// <summary>有货位。直接置有货（车放货、人工）货落在末格；清掉则位置归零，停在末格的等待也结束</summary>
+        public bool HasCargo
+        {
+            get => _hasCargo;
+            set
+            {
+                if (_hasCargo != value)
+                {
+                    _hasCargo = value;
+                    _stayMs = 0;
+                    Position = value ? LastCell : 0;
+                    if (!value)
+                    {
+                        WaitingDownstream = false;
+                        Note = null;
+                    }
+                }
+            }
+        }
+
         public int Destination;                  // 最近一次指令的目标设备号；0 = 未指定
 
         // ===== 内部状态 / 界面 =====
 
-        public bool WaitingDownstream;           // 停在端头等（等下一节、等提升机、等货）
+        /// <summary>货中心在本节上的位置（格）：0 = 进口边界，<see cref="Cells"/> = 出口边界；交接中会越过边界</summary>
+        public double Position { get; private set; }
+
+        /// <summary>货在本节上走了多少（0–100，界面进度条用）</summary>
+        public double Progress => Math.Clamp(Position / Cells, 0, 1) * 100;
+
+        /// <summary>末格中心：货在这里停下（到目标、等下游、车取放货）</summary>
+        private double LastCell => Cells - 0.5;
+
+        public bool WaitingDownstream;           // 停在末格等（等下一节、等提升机、等货）
         public bool Reserved;                    // 被交接预约为接货端：不接别的货、不接 WCS 指令、不允许放货
         public bool InTransfer;                  // 正在交接（向提升机送货 / 从提升机接货）
         public string Note;                      // 状态说明（界面），null = 无
         public int Writes;
         public string LastWrite = "-";
         public byte[] LastWrittenBytes;
-        public Trace.DeviceTracer Tracer;
 
         public bool WaitingForCargo => _waitingForCargo;
-        public int RunLeftMs => (int)_runLeftMs;
+        public int RunLeftMs => State == 1 ? (int)Math.Max(0, ((InTransfer ? _transferEnd : LastCell) - Position) * Math.Max(1, World.SimClock.Scale(RunMs))) : 0;
 
         /// <summary>节点名模板（{server}、{tag}）；项目设备按 appsettings 的 OpcUaNode / project.json 的 nodeTemplate 给</summary>
         public string NodeTemplate = Transport.OpcNodeName.Legacy;
@@ -85,13 +118,7 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
         public string WriteNodeId => Transport.OpcNodeName.Of(NodeTemplate, Server, WriteTag);
 
         /// <summary>反馈帧长度跟读标签走（10 / 扫描器 30 / 安全门 11），解析不出来按 10</summary>
-        public int FrameLength => BytesOf(ReadTag);
-
-        public static int BytesOf(string tag)
-        {
-            var parts = (tag ?? "").Split(',');
-            return parts.Length > 0 && int.TryParse(parts[^1].Trim(), out var n) && n > 0 ? n : 10;
-        }
+        public int FrameLength => Transport.OpcNodeName.BytesOf(ReadTag);
 
         /// <summary>开关位（data[4]）：bit0 有货；bit1 允许取货；bit3 允许放货。非 10 字节报文只给 bit0</summary>
         public byte Sensor
@@ -149,50 +176,73 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
         public void OnWrite(Fields command)
         {
             var header = (int)command.Int("header");
-            var type = (int)command.Int("type");
-            var number = (int)command.Int("number");
-            var destination = (int)command.Int("destination");
             if (header == 2)
             {
                 Ack();
                 return;
             }
+            var type = (int)command.Int("type");
+            var number = (int)command.Int("number");
+            var destination = (int)command.Int("destination");
             // 只有 1=下达 且带有效指令号/类型/目标的帧才是指令。
             // 2=应答 已在上面处理；0=清空、4=复位、以及没有指令号的空帧都是清除动作，
             // 不能当 Start(编号0) 执行，否则 12034→12006 这类层间线会在无指令时自动交接，
             // 让 WMS 的 ConveyorSend 发送检测看到“源已空、目标已满”。
-            if (header != 1)
+            if (header != 1 || number <= 0 || type <= 0 || destination <= 0)
             {
-                if (DeviceId is 12032 or 12034 or 12006)
-                    Log($"输送线{DeviceId} 忽略非指令帧 header={header} type={type} number={number} dest={destination}");
+                Log($"输送线{DeviceId} 收到的不是有效指令，忽略：标志位 {header}、类型 {type}、指令号 {number}、目标 {destination}");
                 return;
             }
-            if (number <= 0 || type <= 0 || destination <= 0)
-            {
-                Log($"输送线{DeviceId} 忽略无效指令 header={header} type={type} number={number} dest={destination}");
-                return;
-            }
-            if (DeviceId is 12032 or 12034 or 12006)
-                Log($"输送线{DeviceId} 收到指令 header=1 type={type} number={number} dest={destination}");
-            Start(type, number, destination);
+            string rejected = Start(type, number, destination);
+            Log($"输送线{DeviceId} 收到 WCS 指令：{TypeText(type)}、指令号 {number}、目标 {destination}，"
+                + (rejected != null ? $"不接收：{rejected}" : HasCargo ? "有货 → 运行" : "没货 → 等货送来"));
         }
+
+        private static string TypeText(int type) => type switch
+        {
+            1 => "正转 1201",
+            2 => "反转 1202",
+            6 => "送出 1206",
+            _ => $"类型 {type}"
+        };
 
         public void Tick(TimeSpan elapsed)
         {
             TakeAway(elapsed);
-            if (State == 1 && !InTransfer)
+            if (State == 0 && _waitingForCargo && HasCargo)
             {
-                _runLeftMs -= elapsed.TotalMilliseconds;
-                if (_runLeftMs > 0)
-                {
-                    return;
-                }
+                Run();                           // 收到指令时没货，货送来了接着走
+            }
+            if (State != 1)
+            {
+                return;
+            }
+            if (InTransfer)
+            {
+                Move(elapsed, _transferEnd);     // 什么时候交接完由规则引擎定
+                return;
+            }
+            if (!HasCargo || Move(elapsed, LastCell))
+            {
                 AtEnd();
             }
-            else if (State == 0 && _waitingForCargo && HasCargo)
-            {
-                AtEnd();                         // 收到指令时没货，货送来了接着走（老代码每轮重试）
-            }
+        }
+
+        /// <summary>货匀速往前走，最多走到 end；返回到了没有</summary>
+        private bool Move(TimeSpan elapsed, double end)
+        {
+            Position = Math.Min(end, Position + elapsed.TotalMilliseconds / Math.Max(1, World.SimClock.Scale(RunMs)));
+            return Position >= end;
+        }
+
+        /// <summary>按本次指令的方向转起来</summary>
+        private void Run()
+        {
+            State = 1;
+            Action = _direction;
+            WaitingDownstream = false;
+            _waitingForCargo = false;
+            Note = null;
         }
 
         /// <summary>路径终点上的货停够时间就清掉。没应答（完成状态）、在运行、等下一节时不计时</summary>
@@ -237,12 +287,8 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
             }
             Instruction = (ushort)Math.Clamp(instruction, 0, 65535);
             Destination = destination;
-            Action = (byte)(type == 2 ? 2 : 1);  // 2 = 反转，其余按正转走
-            State = 1;
-            _runLeftMs = World.SimClock.Scale(RunMs);
-            WaitingDownstream = false;
-            _waitingForCargo = false;
-            Note = null;
+            _direction = (byte)(type == 2 ? 2 : 1);  // 2 = 反转，其余按正转走
+            Run();
             return null;
         }
 
@@ -257,8 +303,7 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
             Instruction = 0;
             Destination = 0;
             Action = 0;
-            _endAction = 0;
-            _runLeftMs = 0;
+            _direction = 1;
             _waitingForCargo = false;
             WaitingDownstream = false;
             InTransfer = false;
@@ -277,7 +322,6 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
             Instruction = 0;
             Action = 0;
             Destination = 0;
-            _runLeftMs = 0;
             WaitingDownstream = false;
             Note = null;
             return true;
@@ -287,7 +331,6 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
         public void Fault()
         {
             State = 30;
-            _runLeftMs = 0;
             WaitingDownstream = false;
         }
 
@@ -296,7 +339,6 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
         {
             State = 0;
             Action = 0;
-            _runLeftMs = 0;
             WaitingDownstream = false;
         }
 
@@ -308,7 +350,6 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
             Action = 0;
             HasCargo = false;
             Destination = 0;
-            _runLeftMs = 0;
             WaitingDownstream = false;
             _waitingForCargo = false;
             Note = null;
@@ -322,14 +363,13 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
             HasCargo = (frame[4] & 1) == 1;
             Action = frame[6];
             Destination = 0;
-            _runLeftMs = 0;
             WaitingDownstream = false;
         }
 
         /// <summary>
-        /// 本节货到端头（老代码 ConveyorFlow.TryHandOver 里"一节自己"的部分）：
+        /// 本节货到末格（老代码 ConveyorFlow.TryHandOver 里"一节自己"的部分）：
         /// 终点报完成；没货停着等货；没有下一节且不在提升机口时目标在本机就停（配置问题）、不在本机货离开模拟范围；
-        /// 其余停在端头发 atEnd 交给规则
+        /// 其余停在末格发 atEnd 交给规则
         /// </summary>
         private void AtEnd()
         {
@@ -347,8 +387,7 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
                 // 就会看到“源已空、目标已满”。把货留在本节目录端头空闲，等 WCS 正式指令。
                 State = 0;
                 Action = 0;
-                _endAction = 0;
-                _runLeftMs = 0;
+                _direction = 1;
                 WaitingDownstream = false;
                 Note = "无指令，等WCS";
                 Log($"输送线{DeviceId} 货到端头但没有有效指令号，停住等WCS下指令（目标 {Destination}）");
@@ -372,16 +411,14 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
                 Finish(Destination > 0 ? $"目标 {Destination} 不在本机设备表里，货离开模拟范围" : "没有目标、没有下一节，货离开模拟范围");
                 return;
             }
-            // yzc 交给交互规则：先停在端头（上报空闲 + 有货 + 保留指令号），规则在同一拍里能交出去就看不到这一帧
-            _endAction = Action != 0 ? Action : (byte)1;
-            Wait("到端头，等交接", null);
+            // yzc 交给交互规则：先停在末格（上报空闲 + 有货 + 保留指令号），规则在同一拍里能交出去就看不到这一帧
+            Wait("到末格，等交接", null);
             Raised?.Invoke("atEnd", DeviceId);
         }
 
         /// <summary>停着等：上报空闲（0）、方向 0，有货位和指令号保留</summary>
         private void Wait(string note, string message)
         {
-            _runLeftMs = 0;
             WaitingDownstream = true;
             if (State == 1)
             {
@@ -399,7 +436,6 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
         {
             State = 2;
             Action = 0;
-            _runLeftMs = 0;
             WaitingDownstream = false;
             Note = null;
             Log($"输送线{DeviceId} 报完成：指令号 {Instruction}（{why}），等 WCS 应答后清除");
@@ -414,7 +450,6 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
             Instruction = 0;
             Destination = 0;
             Action = 0;
-            _runLeftMs = 0;
             WaitingDownstream = false;
             _waitingForCargo = false;
             Note = null;
@@ -422,24 +457,16 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
             Log($"输送线{DeviceId} 回空闲（{why}；不是终点不报完成，指令号 {instruction} 由终点报完成）");
         }
 
-        /// <summary>收到货（从上一节或从提升机）：带上指令号与目标；是终点就报完成，不是就运行往下走</summary>
-        private void Receive(Cargo cargo, bool continueRun)
+        /// <summary>收到货（从上一节或从提升机）：带上指令号与目标，接着往末格走。经过交接阶段的货已经在首格，否则刚到进口边界</summary>
+        private void Receive(Cargo cargo, bool afterTransfer)
         {
             InTransfer = false;
             HasCargo = true;
+            Position = afterTransfer ? 0.5 : 0;
             Instruction = cargo.Instruction;
             Destination = cargo.Destination;
-            Action = cargo.Action == 0 ? (byte)1 : cargo.Action;
-            WaitingDownstream = false;
-            _waitingForCargo = false;
-            Note = null;
-            if (!continueRun && Destination == DeviceId)
-            {
-                Finish("从提升机接货到位，到达目标");
-                return;
-            }
-            State = 1;
-            _runLeftMs = World.SimClock.Scale(RunMs);
+            _direction = cargo.Action == 0 ? (byte)1 : cargo.Action;
+            Run();
         }
 
         // ===== 交互层 =====
@@ -491,10 +518,7 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
                     }
                     break;
                 case "run":
-                    State = 1;
-                    Action = Action == 0 ? (byte)1 : Action;
-                    _runLeftMs = World.SimClock.Scale(RunMs);
-                    WaitingDownstream = false;
+                    Run();
                     break;
                 case "stop":
                     if (State == 1)
@@ -502,7 +526,6 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
                         State = 0;
                     }
                     Action = 0;
-                    _runLeftMs = 0;
                     break;
                 default:
                     throw new ArgumentException($"输送线没有操作 {operation}");
@@ -511,26 +534,27 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
 
         // ===== 交接 =====
 
+        /// <summary>交接要走一格：从上一台的末格中心到下一台的首格中心</summary>
         public int TransferMs => World.SimClock.Scale(RunMs);
 
         public Cargo PeekCargo() => HasCargo
-            ? new Cargo { Destination = Destination, Instruction = Instruction, Action = Action != 0 ? Action : _endAction != 0 ? _endAction : (byte)1 }
+            ? new Cargo { Destination = Destination, Instruction = Instruction, Action = _direction }
             : null;
 
-        // yzc 车来取货按"允许取货"判；规则驱动的交接（交下一节、交给提升机）源是停在端头的，只要有货、没在转、没故障
+        // yzc 车来取货按"允许取货"判；规则驱动的交接（交下一节、交给提升机）源是停在末格的，只要有货、没在转、没故障
         public bool CanGive(DeviceKind to) => to == DeviceKind.Car ? AllowPick : HasCargo && State != 1 && State < 30;
 
-        public bool CanTake(DeviceKind from) => !HasCargo && State == 0 && !InTransfer;
+        public bool CanTake(DeviceKind from) => from == DeviceKind.Car ? AllowDrop : !HasCargo && State == 0 && !InTransfer;
 
         public void BeginTransfer(bool asSource, Cargo cargo)
         {
             State = 1;
             InTransfer = true;
             WaitingDownstream = false;
-            _runLeftMs = 0;
             if (asSource)
             {
-                Action = cargo?.Action ?? 1;     // 收到允许，按原方向重新启动
+                Action = _direction;             // 收到允许，按原方向重新启动
+                _transferEnd = LastCell + 1;     // 下一台的首格中心
                 Note = "向下游送货";
             }
             else
@@ -538,6 +562,8 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
                 Instruction = cargo?.Instruction ?? 0;   // 接货端启动接货：上报运行 + 指令号（货在往这一节进）
                 Destination = cargo?.Destination ?? 0;
                 Action = cargo?.Action ?? 1;
+                Position = -0.5;                 // 上一台的末格中心
+                _transferEnd = 0.5;
                 Note = "接货中";
             }
         }
@@ -570,12 +596,14 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
             {
                 State = 0;
             }
-            if (asSource)
+            if (HasCargo && asSource)
             {
-                WaitingDownstream = HasCargo;
+                Position = LastCell;             // 货还在源上：退回末格接着等
+                WaitingDownstream = true;
             }
             else if (!HasCargo)
             {
+                Position = 0;
                 Instruction = 0;
                 Destination = 0;
                 Note = null;
@@ -585,6 +613,13 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
         public Cargo GiveCargo(DeviceKind to)
         {
             var cargo = PeekCargo();
+            if (State == 2)
+            {
+                HasCargo = false;                // 完成还没应答就被取走：完成状态和指令号留给 WCS 应答
+                Log($"输送线{DeviceId} 货被取走，指令 {Instruction} 的完成状态保持到 WCS 应答");
+                Raised?.Invoke("cargoOut", DeviceId);
+                return cargo;
+            }
             Release(to == DeviceKind.Car ? "货被车取走" : $"货已交给{(to == DeviceKind.Hoist ? "提升机" : "下一节")}");
             Raised?.Invoke("cargoOut", DeviceId);
             return cargo;
@@ -595,16 +630,13 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
             cargo ??= new Cargo();
             if (from == DeviceKind.Car)
             {
-                // yzc 车放货到口上：只是有货，不运行（等 WCS 下指令）
+                // yzc 车放货到口上：只是有货，不运行（等 WCS 下指令；指令已经先到、在等货的，按那条指令走）
                 HasCargo = true;
-                Destination = cargo.Destination;
-                Note = null;
                 Log($"输送线{DeviceId} 车放下一托货");
             }
             else
             {
-                // 从上一节交过来：货刚进本节，还要走完本节；从提升机接货：接货过程已经送到位
-                Receive(cargo, continueRun: !afterTransfer);
+                Receive(cargo, afterTransfer);
             }
             Raised?.Invoke("cargoIn", DeviceId);
         }

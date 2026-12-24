@@ -1,6 +1,6 @@
+using Kean.Tools.RgvSimulatorGui.Interactions;
 using Kean.Tools.RgvSimulatorGui.Protocol;
 using Kean.Tools.RgvSimulatorGui.World;
-using Kean.Tools.RgvSimulatorGui.Interactions;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -65,6 +65,7 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
         private (int X, int Y, int Z) _cell;
         private bool _recoverScanFail;
         private long _rollbackMm;
+        private Cargo _cargo;               // 车上那托货：普通格顶起的是占位货，输送线口顶起的由规则换成口上那托
 
         private sealed class Job
         {
@@ -119,13 +120,10 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
         public int Axis = AxisX;            // 换向状态
         public int DriveDirection;          // 0 静止，1–4 同任务类型
         public bool Cargo;                  // 货格模式：车上实际载货；旧模式保留手工模拟值
-        private bool _dropped;              // 本拍刚放下、还没被线口规则接走的货
         // 不使用静态全局仓库，也不隐式接入现场。只有启用联动的同组仿真车共享货格。
         public GalaxisShelfStock ShelfStock { get; init; }
-        /// <summary>Optional station/conveyor bridge: return true if the drop was accepted by the port device.</summary>
-        public Func<(int X, int Y, int Z), bool> TryStationPut { get; set; }
-        /// <summary>Optional station/conveyor bridge: null = not a station cell; true/false = took or empty.</summary>
-        public Func<(int X, int Y, int Z), bool?> TryStationTake { get; set; }
+        /// <summary>这一格是不是在跑的输送线口：口上的货归输送线，取放由交互规则交接，不进货格</summary>
+        public Func<(int X, int Y, int Z), bool> IsStation { get; init; } = _ => false;
         public bool HasOverhead => Cargo || (PalletStatus == 0 && ShelfStock?.Has(_cell) == true);
         private bool CanEditShelf => !IsBusy && DriveDirection == 0 && PalletStatus == 0 && !Cargo && _cell.Z == Z;
         public int Battery = 90;
@@ -398,7 +396,6 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
         public void Tick(TimeSpan elapsed)
         {
             double ms = elapsed.TotalMilliseconds;
-            _dropped = false;
             if (Charging)
             {
                 _chargeMs += ms;
@@ -617,17 +614,10 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
             switch (_task.Type)
             {
                 case LiftTask:
-                    PalletStatus = 1;
-                    Cargo = !EmptyLift;
-                    Raised?.Invoke("lift", CellCode);
+                    Lift();
                     break;
                 case LowerTask:
-                    PalletStatus = 0;
-                    // 事件只是排队，本拍末尾才分派给规则：车先清空，放下的这托留到下一拍开始前给线口规则接走；
-                    // 线口不收时规则把货放回车上（loaded = true）；普通货位没有规则，就是放在货位里。
-                    _dropped = Cargo;
-                    Cargo = false;
-                    Raised?.Invoke("lower", CellCode);
+                    Lower();
                     break;
                 case ProbeXMinus or ProbeXPlus or ProbeYMinus or ProbeYPlus:
                     if (ProbeFail)
@@ -640,6 +630,24 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
                     break;
             }
             Complete(ResultDone);
+        }
+
+        /// <summary>顶升到位：先当车上有一托货，在输送线口由规则换成口上那托（口上没货则清掉）</summary>
+        private void Lift()
+        {
+            PalletStatus = 1;
+            _cargo = null;
+            SetLoaded(!EmptyLift);
+            Raised?.Invoke("lift", CellCode);
+        }
+
+        /// <summary>放下到位：货离开托板；_cargo 留到规则交给输送线口（不在口上的，下次顶升时换掉）</summary>
+        private void Lower()
+        {
+            PalletStatus = 0;
+            SetLoaded(Cargo);  // 手工置有货时也要给线口一托占位货
+            Cargo = false;
+            Raised?.Invoke("lower", CellCode);
         }
 
         // 只模拟同一普通格内取放。高/低是机械状态，不代表物料已交接。
@@ -658,22 +666,17 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
                 Complete(ResultError);
                 return;
             }
+            if (IsStation(cell))
+            {
+                ShelfStock.Clear(cell);     // 口上的货归输送线，库里带来的占位不算
+                if (lift) Lift();
+                else Lower();
+                Complete(ResultDone);
+                return;
+            }
             if (lift)
             {
-                if (TryStationTake != null)
-                {
-                    var taken = TryStationTake(cell);
-                    if (taken != null)
-                    {
-                        Cargo = !EmptyLift && taken.Value;
-                        PalletStatus = 1;
-                        if (Cargo) Raised?.Invoke("lift", CellCode);
-                        else _log($"穿梭板{DeviceId} 托板已升，站台口未取到货物");
-                        Complete(ResultDone);
-                        return;
-                    }
-                }
-                Cargo = !EmptyLift && ShelfStock.TryTake(cell);
+                SetLoaded(!EmptyLift && ShelfStock.TryTake(cell));
                 PalletStatus = 1;
                 // 保留原空顶信号：动作完成不等于取得货物，不广播物料移交。
                 if (Cargo) Raised?.Invoke("lift", CellCode);
@@ -682,14 +685,6 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
             else
             {
                 bool carried = Cargo;
-                if (carried && TryStationPut != null && TryStationPut(cell))
-                {
-                    PalletStatus = 0;
-                    Cargo = false;
-                    Raised?.Invoke("lower", CellCode);
-                    Complete(ResultDone);
-                    return;
-                }
                 if (carried && !ShelfStock.TryPut(cell))
                 {
                     Warn("普通货格演练：目标已有货，货物留在车上");
@@ -697,7 +692,7 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
                     return;
                 }
                 PalletStatus = 0;
-                Cargo = false;
+                SetLoaded(false);
                 if (carried) Raised?.Invoke("lower", CellCode);
             }
             Complete(ResultDone);
@@ -848,7 +843,7 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
                 case "curZ": Z = _cell.Z = (int)value; break;
                 case "electric": Battery = (int)Math.Clamp(value, 0, 100); break;
                 case "palletStatus": PalletStatus = (int)value; break;
-                case "hasRack": Cargo = value == 0; break;
+                case "hasRack": SetLoaded(value == 0); break;
                 case "carStatus": CarStatus = (int)value; break;
                 case "reserveStatus": Axis = (int)value; break;
                 case "componentType": ComponentType = (int)value; break;
@@ -866,11 +861,9 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
             "reported" => ReportedCellCode,
             "tier" or "layer" => _cell.Z,
             "busy" => IsBusy,
-            "pallet" => Cargo,
-            // 普通货格模式由 ShelfStock/站台桥自己交接；旧模式（本项目 GUI 的 galaxis-2f-full）
-            // 由交互规则做车↔层间线交接，因此把车上的货暴露给规则。
-            "cargo" => PeekCargo(),
-            "loaded" => Cargo,
+            "pallet" or "loaded" => Cargo,
+            "cargo" => _cargo,
+            "fault" => HasFault,
             _ => null
         };
 
@@ -882,27 +875,33 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
                     // yzc 随提升机换层：只改实际层，上报的 z 不变，等 RCS 发“设置坐标 7”
                     _cell.Z = Convert.ToInt32(args[0]);
                     break;
-                case "set" when args.Length == 2 && args[0] is string field && field == "loaded":
-                    // 交互规则在“口上没货”的 else 分支会置 loaded=false。
-                    if (ShelfStock == null) Cargo = Expr.Truthy(args[1]);
-                    break;
                 case "abort":
                     Abort();
+                    break;
+                case "set" when (string)args[0] == "loaded":
+                    SetLoaded(Expr.Truthy(args[1]));
+                    PalletStatus = Cargo ? 1 : PalletStatus;    // 口上放不下、货留在车上：托板仍升着
                     break;
                 default:
                     throw new ArgumentException($"穿梭板没有操作 {operation}");
             }
         }
 
-        // ===== 车↔输送线口货物交接（普通货格模式仍走 ShelfStock 桥，不启用这里）=====
+        private void SetLoaded(bool loaded)
+        {
+            Cargo = loaded;
+            _cargo = loaded ? _cargo ?? new Cargo { Placeholder = true } : null;
+        }
+
+        // ===== 交接（车在输送线口取放货，顶升 / 放下的耗时已经走完，交接本身不占时间）=====
 
         public int TransferMs => 0;
 
-        public Cargo PeekCargo() => CanGive(DeviceKind.Conveyor) ? new Cargo { Placeholder = true } : null;
+        public Cargo PeekCargo() => _cargo;
 
-        public bool CanGive(DeviceKind to) => ShelfStock == null && (Cargo || _dropped);
+        public bool CanGive(DeviceKind to) => _cargo != null;
 
-        public bool CanTake(DeviceKind from) => ShelfStock == null;
+        public bool CanTake(DeviceKind from) => _cargo is { Placeholder: true };
 
         public void BeginTransfer(bool asSource, Cargo cargo) { }
 
@@ -912,16 +911,12 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
 
         public Cargo GiveCargo(DeviceKind to)
         {
-            if (ShelfStock != null) return null;
-            var cargo = new Cargo { Placeholder = true };
-            Cargo = _dropped = false;
+            var cargo = _cargo;
+            _cargo = null;
             return cargo;
         }
 
-        public void TakeCargo(Cargo cargo, DeviceKind from, bool afterTransfer)
-        {
-            if (ShelfStock == null) Cargo = cargo != null;
-        }
+        public void TakeCargo(Cargo cargo, DeviceKind from, bool afterTransfer) => _cargo = cargo;
 
         private void Warn(string message)
         {

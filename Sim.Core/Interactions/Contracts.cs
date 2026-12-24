@@ -54,7 +54,7 @@ namespace Kean.Tools.RgvSimulatorGui.Interactions
         /// <summary>接货；afterTransfer = 经过了交接阶段（货已经送到位）</summary>
         void TakeCargo(Cargo cargo, DeviceKind from, bool afterTransfer);
 
-        /// <summary>规则没写 durationMs 时这台设备的交接时长（输送线 = 运行一节的时间）；0 = 不定</summary>
+        /// <summary>规则没写 durationMs 时这台设备的交接时长（输送线 = 走一格的时间）；0 = 不定</summary>
         int TransferMs { get; }
     }
 

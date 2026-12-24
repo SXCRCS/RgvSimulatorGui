@@ -2,4 +2,5 @@
 global using Kean.Tools.RgvSimulatorGui.Behaviors;
 global using Kean.Tools.RgvSimulatorGui.Transport;
 global using Kean.Tools.RgvSimulatorGui.World;
+global using Kean.Tools.RgvSimulatorGui.World.Factories;
 global using Kean.Tools.RgvSimulatorGui.Interactions;

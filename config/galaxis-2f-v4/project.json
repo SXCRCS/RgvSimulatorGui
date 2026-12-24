@@ -1,0 +1,7 @@
+{
+  // 和 galaxis-2f-full 是同一套设备、协议、站台、规则，只有连的 RCS 不同：以那份为底，这里只写不一样的
+  "extends": "../galaxis-2f-full/project.json",
+  "project": "galaxis-2f-v4",
+  "description": "v4 调度内核·四向车 13、提升机 4、输送线 78、扫码器 7、单工位穿梭车 2（全量，OPC UA 55101 + TCP 9007）",
+  "rcsAppsettings": "../../../../traffic四向车调度/四向车RCS服务/RCS.Presentation.Rest/appsettings.json"
+}

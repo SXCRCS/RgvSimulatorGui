@@ -26,6 +26,13 @@ namespace Kean.Tools.RgvSimulatorGui.Transport
                 .Replace("{tag}", tag.Trim());
         }
 
+        /// <summary>标签里要的字节数（DB553.0,b,84 → 84），解析不出来按 10</summary>
+        public static int BytesOf(string tag)
+        {
+            string last = (tag ?? "").Split(',')[^1];
+            return int.TryParse(last.Trim(), out int n) && n > 0 ? n : 10;
+        }
+
         /// <summary>
         /// 拆 RCS 的节点地址模板 "ns=3;s=\"{tag}\"" → (3, "\"{tag}\"")；不是 ns=…;s=… 格式时整个当节点名模板，ns 为 null
         /// </summary>
