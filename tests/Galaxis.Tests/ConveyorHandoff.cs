@@ -76,6 +76,30 @@ internal static class ConveyorHandoff
             Console.WriteLine($"ConveyorHandoff round {round}: 12032 → 12006 OK");
         }
         WaitDownstream();
+        TakeAway();
+    }
+
+    /// <summary>路径终点：WCS 应答后货停 5 秒自动清掉；没应答不清；没配的站台不清</summary>
+    private static void TakeAway()
+    {
+        foreach (int ms in new[] { 5000, 0 })
+        {
+            var end = new PlcConveyor { DeviceId = 12013, RunMs = 200, TakeAwayMs = ms, HasCargo = true, Table = ProtocolCatalog.Current.PlcConveyor };
+            void Go(double seconds)
+            {
+                for (int i = 0; i < seconds * 20; i++) end.Tick(TimeSpan.FromMilliseconds(50));
+            }
+            end.Start(6, 9, 12013);
+            Go(20);
+            if (end.State != 2 || !end.HasCargo) throw new Exception("没应答时应保持完成状态，货不清");
+            end.Ack();
+            Go(4.5);
+            if (!end.HasCargo) throw new Exception("应答后不到 5 秒，货不该清");
+            Go(1);
+            if (end.HasCargo != (ms == 0)) throw new Exception($"takeAwayMs = {ms}：5 秒后有货 = {end.HasCargo}");
+            if (ms > 0 && !end.AllowDrop) throw new Exception("清掉后应允许放下一托货");
+        }
+        Console.WriteLine("ConveyorHandoff: 路径终点 5 秒自动清货 OK");
     }
 
     /// <summary>下一节一直有货：等多久都不放弃，空出来就交过去；等的时候本节货被清掉，等待结束，后来放上的货不会被提前交走</summary>

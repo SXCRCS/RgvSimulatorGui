@@ -355,7 +355,8 @@ static async Task StartOpc(SimProject p, IGrouping<int, ProjectDevice> port, Sta
             Table = ProtocolCatalog.Current.Find(d.Protocol),
             Next = next,
             Project = p.Name,
-            RunMs = Math.Clamp(Number(p.ParamsOf("PlcConveyor"), "runMs", 1500), 250, 60000)
+            RunMs = Math.Clamp(Number(p.ParamsOf("PlcConveyor"), "runMs", 1500), 250, 60000),
+            TakeAwayMs = Number(p.ParamsOf("PlcConveyor")?["takeAwayMs"] as System.Text.Json.Nodes.JsonObject, d.Id.ToString(), 0)
         };
     }).ToList();
     // Scanners / safety doors are passive raw frames on the same OPC server.  The GUI already

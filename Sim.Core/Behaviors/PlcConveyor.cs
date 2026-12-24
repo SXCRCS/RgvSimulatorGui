@@ -15,6 +15,7 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
     internal sealed class PlcConveyor : IDeviceBehavior, ICargoHolder, IFieldEditable
     {
         private double _runLeftMs;
+        private double _stayMs;                  // 路径终点：货停着多久了
         private bool _waitingForCargo;
         private byte _endAction;                 // 停在端头前的运行方向，交出去时跟着货走
 
@@ -49,6 +50,9 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
 
         /// <summary>运行一节的耗时（毫秒，随速度倍率缩放）</summary>
         public int RunMs = 1500;
+
+        /// <summary>路径终点：WCS 应答后货再停多久自动清掉（毫秒，随速度倍率缩放），当作现场取走；0 = 不清（project.json 的 params.PlcConveyor.takeAwayMs 按设备号配）</summary>
+        public int TakeAwayMs;
 
         // ===== 反馈字段 =====
 
@@ -175,6 +179,7 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
 
         public void Tick(TimeSpan elapsed)
         {
+            TakeAway(elapsed);
             if (State == 1 && !InTransfer)
             {
                 _runLeftMs -= elapsed.TotalMilliseconds;
@@ -187,6 +192,23 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
             else if (State == 0 && _waitingForCargo && HasCargo)
             {
                 AtEnd();                         // 收到指令时没货，货送来了接着走（老代码每轮重试）
+            }
+        }
+
+        /// <summary>路径终点上的货停够时间就清掉。没应答（完成状态）、在运行、等下一节时不计时</summary>
+        private void TakeAway(TimeSpan elapsed)
+        {
+            if (TakeAwayMs <= 0 || !HasCargo || State != 0 || WaitingDownstream)
+            {
+                _stayMs = 0;
+                return;
+            }
+            _stayMs += elapsed.TotalMilliseconds;
+            if (_stayMs >= World.SimClock.Scale(TakeAwayMs))
+            {
+                HasCargo = false;
+                _stayMs = 0;
+                Log($"输送线{DeviceId} 是路径终点，货已停 {TakeAwayMs / 1000.0:0.#} 秒，自动清掉");
             }
         }
 

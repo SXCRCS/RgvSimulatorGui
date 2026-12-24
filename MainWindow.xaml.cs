@@ -871,6 +871,7 @@ namespace Kean.Tools.RgvSimulatorGui
                 NodeTemplate = t.NodeTemplate,
                 Next = t.Next,
                 RunMs = runMs,
+                TakeAwayMs = t.TakeAwayMs,
                 Table = t.Table ?? Protocol.ProtocolCatalog.Current.PlcConveyor
             }));
 

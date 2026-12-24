@@ -52,7 +52,8 @@
   ],
   "params": {
     "PlcConveyor": {
-      "runMs": 800
+      "runMs": 800,
+      "takeAwayMs": { "12013": 5000, "12017": 5000, "32012": 5000, "32014": 5000, "32017": 5000 }
     },
     "PlcElevator": {
       "layerMs": 1500,

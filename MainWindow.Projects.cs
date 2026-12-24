@@ -348,6 +348,7 @@ namespace Kean.Tools.RgvSimulatorGui
                             ReadTag = (string)d.Params["readTag"],
                             WriteTag = (string)d.Params["writeTag"],
                             NodeTemplate = d.NodeTemplate ?? OpcNodeName.Legacy,
+                            TakeAwayMs = ParamInt(project.ParamsOf("PlcConveyor")?["takeAwayMs"] as System.Text.Json.Nodes.JsonObject, d.Id.ToString(), 0),
                             Table = TableOf(d)
                         }).ToList();
                         // 同一个 S7 连接上的 16 字节穿梭车也挂到这台输送线 OPC 服务器上（与命令行入口一致）
