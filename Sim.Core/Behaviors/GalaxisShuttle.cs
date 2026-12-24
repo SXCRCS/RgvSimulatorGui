@@ -119,6 +119,7 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
         public int Axis = AxisX;            // 换向状态
         public int DriveDirection;          // 0 静止，1–4 同任务类型
         public bool Cargo;                  // 货格模式：车上实际载货；旧模式保留手工模拟值
+        private bool _dropped;              // 本拍刚放下、还没被线口规则接走的货
         // 不使用静态全局仓库，也不隐式接入现场。只有启用联动的同组仿真车共享货格。
         public GalaxisShelfStock ShelfStock { get; init; }
         /// <summary>Optional station/conveyor bridge: return true if the drop was accepted by the port device.</summary>
@@ -397,6 +398,7 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
         public void Tick(TimeSpan elapsed)
         {
             double ms = elapsed.TotalMilliseconds;
+            _dropped = false;
             if (Charging)
             {
                 _chargeMs += ms;
@@ -621,10 +623,11 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
                     break;
                 case LowerTask:
                     PalletStatus = 0;
-                    // 输送线口放货要先把车上的货交给规则（self.cargo 仍须为有货），再清车；
-                    // 普通货位没有交互规则，事件后直接清车。
-                    Raised?.Invoke("lower", CellCode);
+                    // 事件只是排队，本拍末尾才分派给规则：车先清空，放下的这托留到下一拍开始前给线口规则接走；
+                    // 线口不收时规则把货放回车上（loaded = true）；普通货位没有规则，就是放在货位里。
+                    _dropped = Cargo;
                     Cargo = false;
+                    Raised?.Invoke("lower", CellCode);
                     break;
                 case ProbeXMinus or ProbeXPlus or ProbeYMinus or ProbeYPlus:
                     if (ProbeFail)
@@ -866,7 +869,7 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
             "pallet" => Cargo,
             // 普通货格模式由 ShelfStock/站台桥自己交接；旧模式（本项目 GUI 的 galaxis-2f-full）
             // 由交互规则做车↔层间线交接，因此把车上的货暴露给规则。
-            "cargo" => ShelfStock == null && Cargo ? new Cargo { Placeholder = true } : null,
+            "cargo" => PeekCargo(),
             "loaded" => Cargo,
             _ => null
         };
@@ -895,9 +898,9 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
 
         public int TransferMs => 0;
 
-        public Cargo PeekCargo() => ShelfStock == null && Cargo ? new Cargo { Placeholder = true } : null;
+        public Cargo PeekCargo() => CanGive(DeviceKind.Conveyor) ? new Cargo { Placeholder = true } : null;
 
-        public bool CanGive(DeviceKind to) => ShelfStock == null && Cargo;
+        public bool CanGive(DeviceKind to) => ShelfStock == null && (Cargo || _dropped);
 
         public bool CanTake(DeviceKind from) => ShelfStock == null;
 
@@ -911,7 +914,7 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
         {
             if (ShelfStock != null) return null;
             var cargo = new Cargo { Placeholder = true };
-            Cargo = false;
+            Cargo = _dropped = false;
             return cargo;
         }
 

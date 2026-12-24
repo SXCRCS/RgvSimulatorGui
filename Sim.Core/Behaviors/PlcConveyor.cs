@@ -120,7 +120,7 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
             byte sensor = Sensor;
             return new()
             {
-                ["flag"] = 0L,
+                ["flag"] = FrameLength == 10 ? 1L : 0L,   // 输送线的头常 1；扫码器（30）、安全门（11）的头另有含义，不写
                 ["state"] = (long)State,
                 ["instruction"] = (long)Instruction,
                 ["hasCargo"] = (sensor & 1) != 0,

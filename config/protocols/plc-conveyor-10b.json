@@ -12,7 +12,7 @@
     { "name": "destination", "at": 4, "type": "u32", "note": "目标设备" }
   ],
   "feedbackFields": [
-    { "name": "flag",        "at": 0, "type": "u8" },
+    { "name": "flag",        "at": 0, "type": "u8",  "note": "标志位：常 1" },
     { "name": "state",       "at": 1, "type": "u8",  "note": "0 空闲 1 运行 2 完成 30 及以上故障" },
     { "name": "instruction", "at": 2, "type": "u16" },
     { "name": "hasCargo",    "at": 4, "type": "bit", "bit": 0, "note": "RCS 读整字节 sensor，按 loadSensor 判有货" },

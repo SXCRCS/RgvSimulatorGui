@@ -13,6 +13,7 @@ MessageTrace.Enabled = false;
 ProtocolCatalog.Current = ProtocolCatalog.Load();
 ConveyorHandoff.Run();
 ElevatorSimulation.Run();
+CarPortDrop.Run();
 var table = ProtocolCatalog.Current.GalaxisShuttle;
 var car = new GalaxisShuttle(1, null) { StepMs = 200, ActionMs = 300, AcceptHoldMs = 1000 };
 using var host = new TcpDeviceHost<GalaxisShuttle>(1, table, car, "127.0.0.1", 6100, null, null);

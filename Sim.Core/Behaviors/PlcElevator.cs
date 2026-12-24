@@ -11,7 +11,7 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
     /// 标准提升机（四向车换层）PLC：16 字节协议，WCS 按单字节节点写 DB1，整块读 DB2。
     /// 口径：StandCodeSXC ElevatorProtocol / S7LiftChannel（2026-12-18）。
     /// <para>只模拟 PLC 侧：取车(2) / 送车(3) → 运行 → 完成(2)；收到头 2 应答回空闲；
-    /// 入车完成 5、出车完成 6 只影响内部状态。车进 / 出轿厢由标准规则设置 hasCar，反馈位 .0 跟着变。</para>
+    /// 收到出车完成 6 后自清字节 8、9（协议口径）。车进 / 出轿厢由标准规则设置 hasCar，反馈位 .0 跟着变。</para>
     /// </summary>
     internal sealed class PlcElevator : IDeviceBehavior, IByteWriteBehavior, IFieldEditable
     {
@@ -177,11 +177,14 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
                         _entryDone = false;
                         AllowExit = false;
                         AllowEnter = false;
+                        _command[8] = _command[9] = 0;
                         Log($"[提升机{DeviceId}] 收到出车完成 6，解锁");
                     }
                     break;
             }
         }
+
+        public byte ReadByte(int offset) => _command[offset];
 
         private void NewCommand()
         {

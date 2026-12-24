@@ -425,12 +425,15 @@ namespace Kean.Tools.RgvSimulatorGui.World
     }
 
     /// <summary>
-    /// OPC 按单字节节点写命令的设备宿主（标准提升机）：读节点是整块 DB2，写节点是按字节拆的 DB1.{基址+偏移},b,1。
+    /// OPC 按单字节节点写命令的设备宿主（标准提升机）：读节点是整块 DB2，写节点是按字节拆的 DB1.{基址+偏移},b,1；
+    /// 另有一个读节点 DB1.{基址+8},b,2，WCS 取车前回读入车完成 / 出车完成这两个字节。
     /// 每个字节写按到达顺序排进队列，由时钟线程交给行为类（避免在节点管理器锁里碰行为类锁）。
     /// </summary>
     internal sealed class OpcByteHost<TBehavior> : DeviceHost<TBehavior> where TBehavior : IDeviceBehavior, IByteWriteBehavior
     {
         private readonly DeviceTracer _tracer;
+        private const int DoneOffset = 8;   // 入车完成在字节 8，出车完成在字节 9
+        private readonly string _doneNodeId;
         private readonly ConcurrentQueue<(int Offset, byte Value)> _pending = new();
         private readonly List<OpcFrameEndpoint> _writeEndpoints = new();
         private readonly List<OpcFrameEndpoint> _endpoints = new();
@@ -462,6 +465,13 @@ namespace Kean.Tools.RgvSimulatorGui.World
             {
                 throw new ArgumentException($"设备{device} 的 writeTag「{WriteTag}」应为 DB号.起始字节,b,长度", nameof(writeTag));
             }
+            _doneNodeId = OpcNodeName.Of(NodeTemplate, Server, $"{db}.{start + DoneOffset},b,2");
+            _endpoints.Add(new OpcFrameEndpoint
+            {
+                ReadNodeId = _doneNodeId,
+                ReadDescription = $"设备{device} 完成字节回读",
+                InitialRead = new byte[2]
+            });
             int length = Math.Max(BytesOf(WriteTag), table.Command.FrameBytes);
             for (int offset = 0; offset < length; offset++)
             {
@@ -492,7 +502,7 @@ namespace Kean.Tools.RgvSimulatorGui.World
         public int FrameLength { get; }
         public OpcFrameEndpoint ReadEndpoint { get; }
 
-        /// <summary>全部节点：读节点在前，后面是 DB1 的单字节写节点</summary>
+        /// <summary>全部节点：两个读节点在前，后面是 DB1 的单字节写节点</summary>
         public IReadOnlyList<OpcFrameEndpoint> Endpoints => _endpoints;
 
         public IReadOnlyList<OpcFrameEndpoint> WriteEndpoints => _writeEndpoints;
@@ -523,6 +533,7 @@ namespace Kean.Tools.RgvSimulatorGui.World
             {
                 _tracer?.Feedback(frame);
             }
+            _server?.PushRead(_doneNodeId, new[] { Behavior.ReadByte(DoneOffset), Behavior.ReadByte(DoneOffset + 1) });
         }
 
         private byte[] BuildFrame()

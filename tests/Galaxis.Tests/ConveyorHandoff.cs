@@ -75,5 +75,53 @@ internal static class ConveyorHandoff
             line.Dispose();
             Console.WriteLine($"ConveyorHandoff round {round}: 12032 → 12006 OK");
         }
+        WaitDownstream();
+    }
+
+    /// <summary>下一节一直有货：等多久都不放弃，空出来就交过去；等的时候本节货被清掉，等待结束，后来放上的货不会被提前交走</summary>
+    private static void WaitDownstream()
+    {
+        foreach (bool cleared in new[] { false, true })
+        {
+            var routes = ConveyorRoutes.Parse(new System.Text.Json.Nodes.JsonArray { "(12032,12006)" }, new List<string>());
+            var rules = RuleSet.Load(new[] { Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "config", "rules", "standard.json")) }, new List<string>());
+            var world = new SimWorld(null, Array.Empty<Dock>(), rules, _ => { }) { Routes = routes };
+            var a = new PlcConveyor { DeviceId = 12032, RunMs = 200, HasCargo = true, Table = ProtocolCatalog.Current.PlcConveyor };
+            var b = new PlcConveyor { DeviceId = 12006, RunMs = 200, HasCargo = true, Table = ProtocolCatalog.Current.PlcConveyor };
+            using var line = new ConveyorLine(new[] { a, b }, null, SimClock.Shared, world, _ => { });
+            line.Start();
+            void Go(TimeSpan step, int times)
+            {
+                for (int i = 0; i < times; i++)
+                {
+                    line.Advance(step);
+                    world.Engine.Advance(step);
+                }
+            }
+            line.Update(a, () => a.Start(6, 7, 12006));
+            Go(TimeSpan.FromMilliseconds(50), 20);
+            Go(TimeSpan.FromMinutes(10), 18);        // 等 3 小时
+            if (!a.HasCargo || a.Instruction != 7) throw new Exception("下一节有货时，货应停在本节等");
+            if (cleared)
+            {
+                line.Update(a, a.ClearFeedback);
+                Go(TimeSpan.FromMilliseconds(50), 5);
+                line.Update(a, () => a.HasCargo = true);   // 新放上一托，还没下指令
+            }
+            line.Update(b, b.ClearFeedback);
+            Go(TimeSpan.FromMilliseconds(50), 20);
+            if (cleared && (!a.HasCargo || b.HasCargo)) throw new Exception("没下指令的货被旧的等待交走了");
+            if (!cleared && (a.HasCargo || !b.HasCargo || b.Instruction != 7)) throw new Exception("等了 3 小时后下一节空出来，货没有交过去");
+            if (cleared) continue;
+            var done = b.BuildFrame();               // 终点自动报完成：头 1、状态 2、带任务号
+            if (done[0] != 1 || done[1] != 2 || ((done[2] << 8) | done[3]) != 7) throw new Exception("终点完成帧不对：" + string.Join(",", done));
+            line.Update(b, () => b.Ack());
+            var idle = b.BuildFrame();               // WCS 应答后：头仍是 1，状态和任务号清零，有货保持
+            if (idle[0] != 1 || idle[1] != 0 || idle[2] != 0 || idle[3] != 0 || (idle[4] & 1) != 1) throw new Exception("应答后的帧不对：" + string.Join(",", idle));
+        }
+        var scanner = new PlcConveyor { ReadTag = "DB2.876,b,30", Table = ProtocolCatalog.Current.PlcConveyor };
+        if (scanner.BuildFrame()[0] != 0) throw new Exception("扫码器的头不能常 1，RCS 会当成扫到新码");
+        Console.WriteLine("ConveyorHandoff: 终点报完成（头 1、状态 2、带任务号）OK");
+        Console.WriteLine("ConveyorHandoff: 下一节占着一直等、货清掉就不等 OK");
     }
 }

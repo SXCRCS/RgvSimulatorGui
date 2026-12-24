@@ -52,5 +52,8 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
     internal interface IByteWriteBehavior
     {
         void OnByteWrite(int offset, byte value);
+
+        /// <summary>命令区某个字节现在的值（宿主给 WCS 回读用）</summary>
+        byte ReadByte(int offset);
     }
 }

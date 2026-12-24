@@ -1,7 +1,7 @@
 // 标准交互规则（设计文档第 7.4 节），各项目共用；项目自己的追加 / 覆盖写在项目目录的 rules.json（同名覆盖）。
 // 与设计文档示例的差别（阶段 4 迁移时按老代码定，为了和基线逐帧一致）：
 //   · 车在输送线口放货：when 加 self.cargo != null（车空顶后放下不算放货）
-//   · 输送线交下一节：durationMs 0（老代码货到端头直接交给下一节，下一节再自己跑一节）；等下游空出来最多 1 小时
+//   · 输送线交下一节：durationMs 0（老代码货到端头直接交给下一节，下一节再自己跑一节）；一直等到下游空出来（timeoutS 0），本节货被清掉才不等
 //   · 输送线经提升机换层：先等提升机能接、接货口空闲，再预约接货口（老代码接受请求时就预约），再呼叫提升机；
 //     两次 transfer 不写 durationMs，按输送线运行一节的时间；第二次呼叫用 target.layer（货上了提升机后 self 已没货）
 //   · 按线路（project.json 的 conveyorRoutes）：toward(self, 目标) 是线路上的下一台。下一台是输送线就交过去；是提升机就
@@ -37,7 +37,7 @@
   { "name": "输送线按线路交下一节", "on": "conveyor.atEnd",
     "with": { "nextHop": "toward(self, cargo.destination)" },
     "when": "nextHop != null && nextHop.kind == 'conveyor'",
-    "steps": [ { "transfer": { "from": "self", "to": "nextHop", "wait": true, "durationMs": 0, "timeoutS": 3600 } } ] },
+    "steps": [ { "transfer": { "from": "self", "to": "nextHop", "wait": true, "durationMs": 0, "timeoutS": 0 } } ] },
 
   { "name": "输送线按线路过提升机", "on": "conveyor.atEnd",
     "with": { "hoist": "toward(self, cargo.destination)", "target": "toward(hoist, cargo.destination)" },
@@ -53,7 +53,7 @@
 
   { "name": "输送线交下一节", "on": "conveyor.atEnd",
     "when": "toward(self, cargo.destination) == null && next(self) != null && dock(self) == null",
-    "steps": [ { "transfer": { "from": "self", "to": "next(self)", "wait": true, "durationMs": 0, "timeoutS": 3600 } } ] },
+    "steps": [ { "transfer": { "from": "self", "to": "next(self)", "wait": true, "durationMs": 0, "timeoutS": 0 } } ] },
 
   { "name": "输送线经提升机换层", "on": "conveyor.atEnd",
     "when": "toward(self, cargo.destination) == null && dock(self) != null && cargo.destination != null && layerOf(cargo.destination) != null && layerOf(cargo.destination) != self.layer",

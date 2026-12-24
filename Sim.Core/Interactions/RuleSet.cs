@@ -96,7 +96,7 @@ namespace Kean.Tools.RgvSimulatorGui.Interactions
         public int? DurationMs;             // transfer
         public Expr Carrier, Rider;         // carry / uncarry
         public string Message;              // alarm
-        public int TimeoutS = 60;
+        public int TimeoutS = 60;           // wait / call / transfer 最多等几秒；0 = 一直等
         public List<Step> Else;             // check / transfer 不成立时
 
         public string Name => Type.ToString().ToLowerInvariant();

@@ -45,6 +45,7 @@ internal static class ElevatorSimulation
         elevator.OnByteWrite(9, 6);
         feedback = Frame(elevator, table);
         Check(elevator.State == 0 && feedback.Int("cabinOccupied") == 0 && feedback.Int("allowExit") == 0, "出车完成 6 解锁、轿厢空");
+        Check(elevator.ReadByte(8) == 0 && elevator.ReadByte(9) == 0, "收到 6 后自清字节 8、9");
 
         elevator.Invoke("set", "hasCar", true);
         Check(elevator.State == 0, "手动置故障前状态仍为空闲");
@@ -55,7 +56,8 @@ internal static class ElevatorSimulation
 
         using var host = new OpcByteHost<PlcElevator>(15001, table, elevator, "S7 connection_2",
             "DB2.226,b,16", "DB1.226,b,16", SimClock.Shared, null);
-        Check(host.Endpoints.Count == 17 && host.ReadNodeId == "S7 connection_2.DB2.226,b,16", "提升机读节点和 17 个端点");
+        Check(host.Endpoints.Count == 18 && host.ReadNodeId == "S7 connection_2.DB2.226,b,16"
+              && host.Endpoints[1].ReadNodeId == "S7 connection_2.DB1.234,b,2", "提升机两个读节点和 18 个端点");
         Check(host.WriteEndpoints.Count == 16
               && host.WriteEndpoints[0].WriteNodeId == "S7 connection_2.DB1.226,b,1"
               && host.WriteEndpoints[15].WriteNodeId == "S7 connection_2.DB1.241,b,1", "提升机 16 个 DB1 单字节写节点");

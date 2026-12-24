@@ -16,7 +16,7 @@ namespace Kean.Tools.RgvSimulatorGui.Interactions
     /// <para>设备发事件只是排队；事件分派、步骤推进都在仿真时钟线程里做（Pump），不会并发改设备状态。
     /// 发事件的设备宿主在 Tick 之后、刷反馈之前调 Pump，所以一次事件引起的变化和设备自己的变化落在同一帧里。</para>
     /// <para>一个步骤改完设备只 Mutate（不刷帧），Pump 结束时统一 Commit，同一台设备一次推进的变化合成一帧。</para>
-    /// <para>执行规则：同一设备上同名规则只跑一个实例（重复触发忽略并记日志）；wait / call / transfer 超时告警并终止实例，已完成的步骤不回滚；
+    /// <para>执行规则：同一设备上同名规则只跑一个实例（重复触发忽略并记日志）；wait / call / transfer 超时告警并终止实例（timeoutS 写 0 = 一直等），已完成的步骤不回滚；
     /// 交接任一方故障时暂停，恢复后继续，超时照算。每个实例的触发、每一步、告警都写报文追踪（ev=rule）。</para>
     /// </summary>
     internal sealed class RuleEngine
@@ -292,7 +292,7 @@ namespace Kean.Tools.RgvSimulatorGui.Interactions
                 {
                     case Outcome.Block:
                         // yzc wait / call / transfer 超时：告警并终止实例，已完成的步骤不回滚
-                        if (instance.StepMs > step.TimeoutS * 1000.0)
+                        if (step.TimeoutS > 0 && instance.StepMs > step.TimeoutS * 1000.0)
                         {
                             Alarm(instance, $"{step.Text} 超时（{step.TimeoutS} s）{(instance.Waiting != null ? "：" + instance.Waiting : "")}");
                             Finish(instance, "超时终止");
@@ -456,6 +456,12 @@ namespace Kean.Tools.RgvSimulatorGui.Interactions
                     null;
                 if (why != null)
                 {
+                    // 一直等的交接：源上的货没了（被人清掉）就不等了，免得后来放上的货被这次旧的等待提前交走
+                    if (step.Wait && step.TimeoutS == 0 && srcHandle.Read(b => ((ICargoHolder)b).PeekCargo()) == null)
+                    {
+                        Trace(instance, "transfer", $"{src} 的货没了，不再等");
+                        return Outcome.Stop;
+                    }
                     if (step.Wait)
                     {
                         instance.Waiting = why;
