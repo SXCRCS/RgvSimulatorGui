@@ -26,6 +26,7 @@ internal static class CargoFlow
         using var line = PlcConveyorFactory.CreateLine(context,
             project.Devices.Where(d => d.Behavior == "PlcConveyor").Select(d => PlcConveyorFactory.SpecOf(context, d)), runMs: 1000);
         var belts = line.Devices.ToDictionary(d => d.DeviceId);
+        Check(belts.Values.All(b => b.Table.Name == "galaxis-conveyor-10b"), $"{projectName} 输送线应全部用 GALAXIS 字段表");
         line.Attach(new RecordingPort(belts.Values, d =>
         {
             var list = frames.TryGetValue(d.DeviceId, out var l) ? l : frames[d.DeviceId] = new();

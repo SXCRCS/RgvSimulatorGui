@@ -13,11 +13,15 @@ internal static class FaultScenarios
         DownstreamOccupiedForHours(root, projectName);
         HoistFaultDuringPalletRun(root, projectName);
         CargoRemovedWhileWaitingHoist(root, projectName);
+        SendWaitsForEntryDone(root, projectName);
+        PickupCancelled(root, projectName);
+        PickupLockSurvivesReset(root, projectName);
+        EnterWaitsForIdleLine(root, projectName);
         ClearPendingDuringPalletRun(root, projectName);
         InvalidConveyorFrames(root, projectName);
         ShuttleWithoutCargo(root, projectName);
         RgvHandoff(root, projectName);
-        Console.WriteLine($"{projectName} 异常场景通过：途中清货、长时间占用、提升机故障复位、空帧、空车送货、清空规则。");
+        Console.WriteLine($"{projectName} 异常场景通过：途中清货、长时间占用、提升机故障复位、送车等 5、取消取车、进车等层间线、空帧、空车送货、清空规则。");
     }
 
     /// <summary>跨节交接途中源上的货被清掉：下一节不能凭空多出一托，两节都回空闲、能接新指令</summary>
@@ -81,6 +85,86 @@ internal static class FaultScenarios
         rig.Belts[22031].ClearFeedback();
         rig.Go(5);
         Check(!rig.Hoist.PalletRun && !rig.Belts[22031].Reserved && rig.World.Engine.RunningInstanceCount == 0, "货没了，不应再叫提升机、预约目标口");
+    }
+
+    /// <summary>送车没等到入车完成 5：不动、不报故障，收到 5 才走；5 被 WCS 清成 0 就不算数</summary>
+    private static void SendWaitsForEntryDone(string root, string projectName)
+    {
+        using var rig = new Rig(root, projectName);
+        rig.PickupAndAck(1, 12031);
+        rig.Hoist.Invoke("set", "hasCar", true);
+        rig.Hoist.OnByteWrite(8, 5);
+        rig.Hoist.OnByteWrite(8, 0);
+        rig.Lift(3, 2, 32031);
+        rig.Go(5);
+        Check(rig.Hoist.State == 0 && rig.Hoist.CurrentLayer == 1, "没有 5（写过又清掉）时送车应等着，不动也不报故障");
+        rig.Hoist.OnByteWrite(8, 5);
+        rig.Until(() => rig.Hoist.State == 2, "收到 5 后送车");
+        Check(rig.Hoist.CurrentLayer == 3 && rig.Hoist.Instruction == 2 && rig.Hoist.AllowExit, "应到 3 层并允许出车");
+        rig.Hoist.OnByteWrite(0, 2);
+        rig.Hoist.Invoke("set", "hasCar", false);
+        rig.Hoist.OnByteWrite(10, 7);
+        rig.Hoist.OnByteWrite(11, 8);
+        rig.Hoist.OnByteWrite(9, 6);
+        Check(Enumerable.Range(8, 4).All(i => rig.Hoist.ReadByte(i) == 0) && rig.Hoist.ReadByte(0) == 0, "收到 6 后字节 8~11 应清零，头字节处理完应清零");
+    }
+
+    /// <summary>取消取车（写 6）：还没执行的作废，在路上的走完回空闲，完成没应答的也回空闲；之后都能接着运托盘</summary>
+    private static void PickupCancelled(string root, string projectName)
+    {
+        foreach (string when in new[] { "运托盘期间", "路上", "完成未应答" })
+        {
+            using var rig = new Rig(root, projectName);
+            if (when == "运托盘期间")
+            {
+                rig.Send(12008, 7, 22031);
+                rig.Until(() => rig.Hoist.HasCargo, "托盘进提升机");
+            }
+            rig.Lift(2, 5, 52031);
+            if (when == "路上") rig.Until(() => rig.Hoist.CurrentLayer == 3, "取车走到 3 层");
+            if (when == "完成未应答") rig.Until(() => rig.Hoist.State == 2, "取车完成");
+            rig.Hoist.OnByteWrite(9, 6);
+            rig.Until(() => rig.Hoist.ReportedState == 0, $"{when}取消后回空闲");
+            Check(when != "运托盘期间" || rig.Hoist.Instruction != 5, "取消掉的取车不应再执行");
+            Check(!rig.Hoist.AllowEnter, $"{when}取消后不应允许进车");
+            rig.Belts[22031].ClearFeedback();
+            rig.Send(12008, 8, 22031);
+            rig.Until(() => rig.Belts[22031].State == 2 && rig.Belts[22031].Instruction == 8, $"{when}取消后照常运托盘");
+        }
+    }
+
+    /// <summary>取车途中故障复位：仍锁着不接托盘，收到 6 才放开</summary>
+    private static void PickupLockSurvivesReset(string root, string projectName)
+    {
+        using var rig = new Rig(root, projectName);
+        rig.Lift(2, 5, 52031);
+        rig.Until(() => rig.Hoist.CurrentLayer == 3, "取车走到 3 层");
+        rig.Hoist.TrySetField("state", 150, out _);
+        rig.Hoist.OnByteWrite(0, 0);
+        rig.Hoist.OnByteWrite(0, 4);
+        rig.Send(12008, 7, 22031);
+        rig.Go(30);
+        Check(rig.Hoist.State == 0 && !rig.Hoist.PalletRun && rig.Belts[12007].HasCargo, "复位后仍应锁着，托盘在 12007 等");
+        rig.PickupAndAck(5, 52031);
+        rig.Hoist.OnByteWrite(9, 6);
+        rig.Until(() => rig.Belts[22031].State == 2, "收到 6 后接着运托盘");
+    }
+
+    /// <summary>允许进车要等本层层间线空闲；停着等提升机的托盘不挡车</summary>
+    private static void EnterWaitsForIdleLine(string root, string projectName)
+    {
+        using var rig = new Rig(root, projectName);
+        var line = rig.Belts[22031];
+        rig.Lift(2, 5, 22031);
+        rig.Until(() => rig.Hoist.State == 2, "取车到 2 层");
+        Check(rig.Hoist.AllowEnter, "层间线空闲时应允许进车");
+        line.TakeCargo(new Cargo { Instruction = 7, Destination = 12008 }, DeviceKind.Conveyor, afterTransfer: false);   // 货从进口走到末格
+        rig.Until(() => line.State == 1, "22031 开始转");
+        rig.Go(0.05);
+        Check(!rig.Hoist.AllowEnter, "层间线在转时不应允许进车");
+        rig.Until(() => line.WaitingDownstream && line.State == 0, "托盘停在 22031 等提升机");
+        rig.Go(0.05);
+        Check(line.HasCargo && !rig.Hoist.PalletRun && rig.Hoist.AllowEnter, "托盘停着等提升机时应先载车，允许进车");
     }
 
     /// <summary>运托盘途中清空规则：提升机不再报运行，目标口解除预约</summary>
@@ -214,6 +298,22 @@ internal static class FaultScenarios
         {
             Belts[from].HasCargo = true;
             Line.Write(Belts[from], Command(1, 6, number, destination));
+        }
+
+        /// <summary>同 RCS：先写字节 1~7，再写头 1</summary>
+        public void Lift(int type, int number, int destination)
+        {
+            var frame = ProtocolCatalog.Current.PlcElevator.Command.Encode(
+                new Fields { ["type"] = (long)type, ["number"] = (long)number, ["destination"] = (long)destination });
+            for (int i = 1; i <= 7; i++) Hoist.OnByteWrite(i, frame[i]);
+            Hoist.OnByteWrite(0, 1);
+        }
+
+        public void PickupAndAck(int number, int destination)
+        {
+            Lift(2, number, destination);
+            Until(() => Hoist.State == 2, "取车完成");
+            Hoist.OnByteWrite(0, 2);
         }
 
         public void Go(double seconds, int stepMs = StepMs)

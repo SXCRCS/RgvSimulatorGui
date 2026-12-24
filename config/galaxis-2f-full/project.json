@@ -20,7 +20,7 @@
         "type": "Conveyor"
       },
       "behavior": "PlcConveyor",
-      "protocol": "plc-conveyor-10b"
+      "protocol": "galaxis-conveyor-10b"
     },
     {
       "match": {

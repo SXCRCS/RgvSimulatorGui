@@ -1,5 +1,5 @@
 // 标准提升机（四向车换层）16 字节报文，OPC UA，ns=3;s={server}.{tag}。
-// 口径：StandCodeSXC ElevatorProtocol / S7LiftChannel（2026-12-18）：
+// 口径：《凯乐士托盘提升机协议 正式.xlsx》（2026-12-24），写法同 StandCodeSXC S7LiftChannel：
 //   DB1 由 WCS 按单字节节点写（头 0、命令体 1~7、入车完成 8=5、出车完成 9=6），这里只登记字段；
 //   DB2 整块 16 字节读回。命令区长度 16 只是字段表校验用，实际写节点在 OpcByteHost 里按字节拆。
 {
@@ -13,8 +13,8 @@
     { "name": "type",        "at": 1, "type": "u8",  "note": "2 取车 / 3 送车" },
     { "name": "number",      "at": 2, "type": "u16", "note": "任务号 1~30000（大端）" },
     { "name": "destination", "at": 4, "type": "u32", "note": "目标输送机号（层间线设备号 conveyor{层}，大端）" },
-    { "name": "entryDone",   "at": 8, "type": "u8",  "note": "入车完成：5（车在轿厢停稳后写）" },
-    { "name": "exitDone",    "at": 9, "type": "u8",  "note": "出车完成：6（车离开层间线后写）" }
+    { "name": "entryDone",   "at": 8, "type": "u8",  "note": "入车完成：5（车在轿厢停稳后写，送车等它才动）" },
+    { "name": "exitDone",    "at": 9, "type": "u8",  "note": "出车完成：6（车离开层间线后写，取消取车也写它）；收到后解锁，字节 8~11 自清" }
   ],
   "feedbackFields": [
     { "name": "flag",         "at": 0, "type": "u8",  "note": "固定 1" },
@@ -23,7 +23,7 @@
     { "name": "layer",        "at": 4, "type": "u32", "note": "当前层号（大端）" },
     { "name": "cabinOccupied","at": 8, "type": "bit", "bit": 0, "note": "轿厢内有物" },
     { "name": "atLayer",      "at": 8, "type": "bit", "bit": 1, "note": "楼层到位" },
-    { "name": "allowEnter",   "at": 8, "type": "bit", "bit": 2, "note": "允许四向车进入" },
+    { "name": "allowEnter",   "at": 8, "type": "bit", "bit": 2, "note": "允许四向车进入：到位且本层层间线空闲" },
     { "name": "allowExit",    "at": 8, "type": "bit", "bit": 3, "note": "允许四向车离开" }
   ]
 }

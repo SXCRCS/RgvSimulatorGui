@@ -5,7 +5,7 @@ using System;
 namespace Kean.Tools.RgvSimulatorGui.Behaviors
 {
     /// <summary>
-    /// PLC 输送线一节（字段表 plc-conveyor-10b，10 字节报文，OPC UA），由原 ConveyorDevice + ConveyorFlow 里"一节自己的逻辑"迁来：
+    /// PLC 输送线一节（字段表缺省 plc-conveyor-10b，10 字节报文，OPC UA），由原 ConveyorDevice + ConveyorFlow 里"一节自己的逻辑"迁来：
     /// <para>1. 只在空闲时接 WCS 指令（运行中、完成未应答、故障、被预约、在交接、停着等时拒收）；收到指令开始运行，货按 <see cref="RunMs"/> 每格匀速往前走。</para>
     /// <para>2. 货走到末格：是终点就报完成（保持到 WCS 应答后清 DB 区）；没货就停着等货；没有下一节、也不在提升机口、目标又不在本机，货离开模拟范围。
     /// 其余情况停在末格（上报空闲 + 有货 + 保留指令号）并发 <c>atEnd</c>，交给交互规则（交下一节、经提升机换层）。</para>
@@ -120,43 +120,22 @@ namespace Kean.Tools.RgvSimulatorGui.Behaviors
         /// <summary>反馈帧长度跟读标签走（10 / 扫描器 30 / 安全门 11），解析不出来按 10</summary>
         public int FrameLength => Transport.OpcNodeName.BytesOf(ReadTag);
 
-        /// <summary>开关位（data[4]）：bit0 有货；bit1 允许取货；bit3 允许放货。非 10 字节报文只给 bit0</summary>
-        public byte Sensor
-        {
-            get
-            {
-                int bits = HasCargo ? 1 : 0;
-                if (FrameLength == 10)
-                {
-                    if (AllowPick)
-                    {
-                        bits |= 1 << 1;
-                    }
-                    if (AllowDrop)
-                    {
-                        bits |= 1 << 3;
-                    }
-                }
-                return (byte)bits;
-            }
-        }
-
         public bool AllowPick => HasCargo && State != 1 && State < 30 && !Reserved && !InTransfer && !WaitingDownstream;
 
         public bool AllowDrop => !HasCargo && State == 0 && !Reserved && !InTransfer;
 
-        /// <summary>反馈字段（字段名同 plc-conveyor-10b）</summary>
+        /// <summary>反馈字段；开关位在报文里的位置由字段表定。非 10 字节报文（扫码器 30、安全门 11）的头另有含义，头和允许取放货都不写</summary>
         public Fields FeedbackFields()
         {
-            byte sensor = Sensor;
+            bool standard = FrameLength == 10;
             return new()
             {
-                ["flag"] = FrameLength == 10 ? 1L : 0L,   // 输送线的头常 1；扫码器（30）、安全门（11）的头另有含义，不写
+                ["flag"] = standard ? 1L : 0L,
                 ["state"] = (long)State,
                 ["instruction"] = (long)Instruction,
-                ["hasCargo"] = (sensor & 1) != 0,
-                ["allowPick"] = (sensor & 2) != 0,
-                ["allowDrop"] = (sensor & 8) != 0,
+                ["hasCargo"] = HasCargo,
+                ["allowPick"] = standard && AllowPick,
+                ["allowDrop"] = standard && AllowDrop,
                 ["action"] = (long)Action
             };
         }

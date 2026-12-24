@@ -144,6 +144,16 @@ internal static class ConveyorHandoff
         }
         var scanner = new PlcConveyor { ReadTag = "DB2.876,b,30", Table = ProtocolCatalog.Current.PlcConveyor };
         if (scanner.BuildFrame()[0] != 0) throw new Exception("扫码器的头不能常 1，RCS 会当成扫到新码");
+        // 反馈字节 4 的开关位跟字段表走：缺省表允许取货在 .1；GALAXIS 的 .1 是顶升高低位，允许取货在 .2
+        foreach (var (name, full) in new[] { ("plc-conveyor-10b", 0b0011), ("galaxis-conveyor-10b", 0b0101) })
+        {
+            var table = ProtocolCatalog.Current.Find(name) ?? throw new Exception($"没有字段表 {name}");
+            var belt = new PlcConveyor { Table = table, HasCargo = true };
+            if (belt.BuildFrame()[4] != full) throw new Exception($"{name} 有货时开关位应为 {full}，实际 {belt.BuildFrame()[4]}");
+            belt.HasCargo = false;
+            if (belt.BuildFrame()[4] != 0b1000) throw new Exception($"{name} 无货时开关位应只有允许放货，实际 {belt.BuildFrame()[4]}");
+        }
+        Console.WriteLine("ConveyorHandoff: 开关位按字段表 OK");
         Console.WriteLine("ConveyorHandoff: 终点报完成（头 1、状态 2、带任务号）OK");
         Console.WriteLine("ConveyorHandoff: 下一节占着一直等、货清掉就不等 OK");
     }
