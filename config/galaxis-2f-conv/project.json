@@ -1,6 +1,6 @@
 {
   "project": "galaxis-2f-conv",
-  "rcsAppsettings": "../../../../标准四向车程序/四向车服务/RCS.Presentation.Rest/appsettings.json",
+  "rcsAppsettings": "../../../StandCodeSXC/StandCodeSXC/RCS.Presentation.Rest/appsettings.json",
   "database": {
     "refresh": "always",
     "cells": "select w.cell_code as cell, w.f_z as tier, w.f_x as bay, w.f_y as row, cast(w.cell_Id as int) as code, nullif(w.cell_code_wms, '') as device from WCS_CELL w with (nolock) where isnull(w.cell_type, 0) <> -1 order by w.f_z, w.f_x, w.f_y",

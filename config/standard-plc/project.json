@@ -5,7 +5,7 @@
   "project": "standard-plc",
   // 选择项目框里显示的说明
   "description": "标准四向车·提升机 4、输送线、扫码器、单工位穿梭车 2（OPC UA 55101），配合 galaxis-2f 一起勾",
-  "rcsAppsettings": "../../../../标准四向车程序/四向车服务/RCS.Presentation.Rest/appsettings.json",
+  "rcsAppsettings": "../../../StandCodeSXC/StandCodeSXC/RCS.Presentation.Rest/appsettings.json",
   // 若四向车服务 appsettings.json 中 S7 connection_1 暂未取消注释，兜底监听本机 55101，方便先单独联调/测试；
   // 取消注释后自动以 appsettings.json 里的地址为准。
   "fallbackEndpoints": {
